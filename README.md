@@ -16,7 +16,7 @@ npm install @moritzbrantner/maps @moritzbrantner/ui react react-dom
 For a Git dependency (by branch, such as `#main`, or by commit), list `@moritzbrantner/maps` in your app's
 `trustedDependencies` so Bun runs its `prepare` script. That script builds JS,
 CSS, and the WASM runtime from that source. The install environment needs
-stable Rust with the `wasm32-unknown-unknown` target and `wasm-bindgen` 0.2.129.
+stable Rust with the `wasm32-unknown-unknown` target and `wasm-bindgen` 0.2.130.
 Binaryen is installed as part of the build dependencies. On Linux,
 `bash scripts/install-wasm-bindgen-ci.sh` installs the checksum-verified
 `wasm-bindgen` CLI. Missing tooling fails the
