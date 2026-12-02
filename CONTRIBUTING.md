@@ -7,10 +7,10 @@
 - Stable Rust with `clippy`, `rustfmt`, and the `wasm32-unknown-unknown`
   target when changing Maps-owned Rust computation. `rust-toolchain.toml`
   selects the `stable` channel.
-- `wasm-bindgen-cli` `0.2.129` when building or verifying the distributable
+- `wasm-bindgen-cli` `0.2.130` when building or verifying the distributable
   Maps WASM artifact. On Linux, `bash scripts/install-wasm-bindgen-ci.sh`
   installs the checksum-verified precompiled CLI that CI uses; elsewhere use
-  `cargo install wasm-bindgen-cli --version 0.2.129 --locked`.
+  `cargo install wasm-bindgen-cli --version 0.2.130 --locked`.
 - Node 24, matching CI.
 - Playwright Chromium installed with
   `bunx playwright install --with-deps chromium` when running browser or packed

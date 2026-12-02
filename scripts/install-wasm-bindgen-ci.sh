@@ -3,15 +3,15 @@ set -euo pipefail
 
 # This script is the authority for the wasm-bindgen CLI release identity and its
 # pinned SHA-256 digests; keep the version aligned with Cargo.lock's wasm-bindgen.
-version=0.2.129
+version=0.2.130
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64)
     target=x86_64-unknown-linux-musl
-    digest=82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e
+    digest=9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
     ;;
   Linux-aarch64)
     target=aarch64-unknown-linux-musl
-    digest=2ed4351c35dd9440308bbb02767d47ea278efe851a52465300f3c94f5b6c2a87
+    digest=99ffc93ce80081b91632e2b539b782821a8f3439ab0fddc645287462b2f55d3d
     ;;
   *)
     echo "Unsupported wasm-bindgen CI host: $(uname -s)-$(uname -m)" >&2
