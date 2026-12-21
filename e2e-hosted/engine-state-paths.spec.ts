@@ -300,13 +300,21 @@ test("@state:maps every page control value is modeled or explicitly unmodeled", 
 }) => {
   await page.goto("/maps/engine/?e2e=1&source=pmtiles&scene=points");
   for (const [control, modeled] of Object.entries(MODELED_CONTROL_VALUES)) {
-    const options = await page
-      .getByRole("combobox", { name: control })
-      .locator("option")
-      .evaluateAll((items) => items.map((item) => (item as HTMLOptionElement).value));
     const unmodeled = UNMODELED_BRANCHES.filter((item) => item.control === control).map(
       (item) => item.value,
     );
-    expect([...options].sort(), control).toEqual([...modeled, ...unmodeled].sort());
+    // evaluateAll does not wait: a control can still be empty while the page loads.
+    await expect
+      .poll(
+        async () =>
+          (
+            await page
+              .getByRole("combobox", { name: control })
+              .locator("option")
+              .evaluateAll((items) => items.map((item) => (item as HTMLOptionElement).value))
+          ).sort(),
+        { message: control },
+      )
+      .toEqual([...modeled, ...unmodeled].sort());
   }
 });
