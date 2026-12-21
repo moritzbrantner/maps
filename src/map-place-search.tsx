@@ -139,11 +139,15 @@ export function MapPlaceSearch({
   const [active, setActive] = useState(0);
   const indexKey = state.index ? `${state.index.sourceId}@${state.index.dataRevision}` : "";
 
-  useEffect(() => {
+  // Reset during render, not in an effect, so input typed right as the index loads is not
+  // wiped by a late passive effect.
+  const [seenIndexKey, setSeenIndexKey] = useState(indexKey);
+  if (seenIndexKey !== indexKey) {
+    setSeenIndexKey(indexKey);
     setQuery("");
     setOpen(false);
     setActive(0);
-  }, [indexKey]);
+  }
 
   const results = useMemo(
     () => (state.index && query ? state.index.search(query, limit ? { limit } : {}) : []),
