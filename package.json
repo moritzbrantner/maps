@@ -198,6 +198,7 @@
     }
   },
   "overrides": {
+    "@moenarch/editor-core": "git+https://github.com/moritzbrantner/editor-core.git#982ece206f538ee8cc708c2964828fa3300f8ad4",
     "@moritzbrantner/ui": "git+https://github.com/moritzbrantner/ui.git#9fc17c0fa928fe8750698bccffe81cfe970d1da0",
     "brace-expansion": "5.1.6",
     "browserslist": "4.29.6",

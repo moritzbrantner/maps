@@ -68,6 +68,7 @@
     "@moritzbrantner/timeline-editor",
   ],
   "overrides": {
+    "@moenarch/editor-core": "git+https://github.com/moritzbrantner/editor-core.git#982ece206f538ee8cc708c2964828fa3300f8ad4",
     "@moritzbrantner/ui": "git+https://github.com/moritzbrantner/ui.git#9fc17c0fa928fe8750698bccffe81cfe970d1da0",
     "brace-expansion": "5.1.6",
     "browserslist": "4.29.6",
@@ -946,8 +947,6 @@
     "@maplibre/vt-pbf/@mapbox/point-geometry": ["@mapbox/point-geometry@1.1.0", "", {}, "sha512-YGcBz1cg4ATXDCM/71L9xveh4dynfGmcLDqufR+nQQy3fKwsAZsWd/x4621/6uJaeB9mwOHE6hPeDgXz9uViUQ=="],
 
     "@maplibre/vt-pbf/pbf": ["pbf@5.2.1", "", { "dependencies": { "protocol-buffers-schema": "^3.6.1" }, "bin": { "pbf": "bin/pbf" } }, "sha512-5s6y6g3akGMF98eemb+3QZAWTCUHyox40TJOwcY4M1w40RvoXrfbRUVmY02RlRiEPyE6KVaM0xxfF4+4vjSJTQ=="],
-
-    "@moritzbrantner/timeline-editor/@moenarch/editor-core": ["@moenarch/editor-core@github:moritzbrantner/editor-core#5bfcb28", { "peerDependencies": { "react": "^19.0.0" }, "optionalPeers": ["react"] }, "moritzbrantner-editor-core-5bfcb28", "sha512-nhdiyFT0NxpY7KhqwU7BEqNyb0uTj2WMOXCPMP0mHvLQP05TiJbDX9Xc9Z3ELanyDvJXw1MJVRhQoX7zM/6rDA=="],
 
     "@tailwindcss/oxide-wasm32-wasi/@emnapi/core": ["@emnapi/core@1.11.3", "", { "dependencies": { "@emnapi/wasi-threads": "1.2.3", "tslib": "^2.4.0" }, "bundled": true }, "sha512-zLpS5asjEb7lq8jYLq37N6XKaE41DIexlY1rF/z4/tIl3wo13Sqm28fRyfIsKZD+NZ8mM5RoKkpW/rBcuoSZSg=="],
 
