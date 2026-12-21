@@ -16,18 +16,15 @@ The CI caller preserves the repository's validation commands and required
   redundant Git lifecycle builds: the verifier only needs source MapLibre CSS
   there. The separate clean consumer still runs every real prepare lifecycle.
 - Source-related PR/main changes and manual dispatches invoke the existing
-  verified build-artifact producer. Ordinary browser consumers need WASM and the
-  compiled outputs of three locked Git dependencies, not a full Maps JS package.
-  The producer runs their ordinary frozen install/prepare once and builds WASM.
-  Manual dispatch still builds the full Maps package for its package/evidence
-  tiers. Runtime and full-package artifacts have distinct semantic keys.
-- The artifact includes `public/wasm` and three explicit dependency `dist` trees:
-  `@moritzbrantner/ui`, `@moritzbrantner/timeline-editor`, and
-  `@moenarch/editor-core` (about 4.2 MB uncompressed at the parent lockfile).
-  Browser consumers acquire frozen source dependencies with `--ignore-scripts`,
-  verify the producer receipt, exact source, artifact digest and identity digest
-  using the existing shared consumer action, then stage those compiled outputs.
-  Every shared byte is covered by that receipt and the lockfile-bound source.
+  verified build-artifact producer. The producer builds WASM and prepares the locked
+  Timeline Editor source once. Manual dispatch also builds the full Maps package
+  for its package/evidence tiers. Each artifact shape has a distinct semantic key.
+- The artifact includes `public/wasm` and Timeline Editor's `dist` tree.
+  Browser consumers install frozen dependencies with `--ignore-scripts`, verify
+  the producer receipt, source, artifact digest and identity digest, then stage
+  those outputs. UI and Editor Core ship built files in their locked commits.
+  The smoke, full browser and oracle jobs import those files and check that
+  Timeline Editor and Maps resolve the same copy of each package.
   There is no persistent prepared Maps cache, and this reuse never enters the
   independent Git-install acceptance job.
 - Full Chromium validation uses two native complementary `--grep` /
