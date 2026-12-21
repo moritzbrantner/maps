@@ -99,6 +99,74 @@ This is a planning snapshot, not a substitute for issue/PR evidence. Update a ro
 | Labels, icons and collision placement | Not complete | Not complete | Not started | Develop the cartography model first; correctness includes shaping/collision/stability; optimize only afterward. |
 | MapLibre responsibility retirement | Partial | Evidence-gated | Evidence-gated | Remove each responsibility only after its first-party replacement passes all three gates. |
 
+## Public workflow and API inventory (#176 A)
+
+The capability rows above track engine features. This inventory tracks the public workflows a consumer actually uses (Map View, Map Layers, Convenience Maps, Native Map Data and Map UI) and says which of them run on the first-party Flat Map (`flatRuntime="maps"`). It is a planning snapshot taken from the public API (`api-surface.json`) and the code paths that accept or reject each component; it is not evidence by itself.
+
+How to read it:
+
+- **Intended runtime** is the runtime the workflow should end up on. Every Flat Map workflow targets `flatRuntime="maps"`; MapLibre stays the default and the reference/fallback until #176 D (cutover).
+- **Today** says what happens on `flatRuntime="maps"` right now. "Fails closed" means the Map View throws a descriptive error instead of approximating or mounting a hidden MapLibre map.
+- **D / C / F** are the Developed / Correct / Fast gates *on the first-party path*, copied from the capability rows above and the linked evidence. "No" or "—" is unavailable, not failed; nothing here is green from a coverage row alone.
+
+### Map View and Map UI
+
+| Public workflow / API | Intended runtime | Today on `flatRuntime="maps"` | Outstanding gap | Owner | D / C / F |
+| --- | --- | --- | --- | --- | --- |
+| `MapView` camera: controlled/uncontrolled view state, `fitToData`, `maxBounds`, pan/zoom/rotate/pitch, `onMapControllerReady` | Maps | Supported; Rust owns the camera | Fast verdict | #170 | Yes / Yes / In progress |
+| `MapSurfaceController.flyTo` (animated camera) | Maps | Supported, with `animate: false` | Fast verdict, hardware run | #433 | Yes / Yes / In progress, no verdict |
+| Raster `mapStyle` basemap (`RasterMapStyle`, `defaultRasterMapStyle`) | Maps | Supported for explicit raster tile styles; a style URL fails closed | MapLibre style-URL documents are not first-party | #79 | Yes / Yes / In progress |
+| Versioned `tileset`, `tilesetStyle`, `tilesetLayers`, `tilePersistence`, `tileLimits` | Maps only | Supported; MapLibre `circle`/`symbol` layers only, other style layer types fail closed | Style-spec layer families, icons, line placement | #79, #80, #346 | Partial / Partial / Not yet |
+| `mapDisplay="globe"` | MapLibre (Globe Map) | Fails closed: the Maps runtime is flat-only | Globe is not part of Flat Map parity | #81 | — |
+| `onMapReady`, `MapLibreLayerRender` / `registerMapLibreLayer`, `MapSurfaceContext.maplibreMap` | MapLibre only | `onMapReady` and `registerMapLibreLayer` fail closed; `maplibreMap` is `null` | MapLibre escape hatches have no first-party equivalent by design | #176 D | — |
+| Picking, hover, selection, `onFeatureSelect`, controlled `selectedFeatureId`/`hoveredFeatureId`, context menus | Maps | Supported for the layers the Maps runtime accepts and for interactive Tileset layers | Fast verdict | #170 | Yes / Yes / In progress |
+| Map UI: `MapControls`, `MapOverlay`, `MapLegend` and the color-ramp, size, category and flow legends | Runtime-independent | Supported; overlays are split from layers before the runtime sees them | None known | — | Not runtime work |
+| `MapPlaceSearch`, `createMapsPlaceSearchIndex` | Runtime-independent | Supported; the consumer moves the camera through the controller | Tileset-revision indexes | #281 | Developed |
+| `MapScopedTimelineControls`, `createMapScopedTimelineClock`, `HistoricalMapFeatureContextPanel` | Runtime-independent Map UI | Supported; the clock drives Maps-runtime layers (#172) and History (#231) | Picking while camera and features move; Fast verdict | #172 | Yes / Partial / In progress |
+| `GeoJsonTimelineEditor` | Runtime-independent editor UI | Not a Map View; renders the shared Timeline Editor | Keyframe authoring scope | #432 | Not runtime work |
+
+### Map Layers
+
+| Public workflow / API | Intended runtime | Today on `flatRuntime="maps"` | Outstanding gap | Owner | D / C / F |
+| --- | --- | --- | --- | --- | --- |
+| `PointLayer` (points, labels, filtering, selection) | Maps | Supported, GPU-retained | Draggable points fail closed (`draggable`, `onFeatureDrag*`) | #174 (editing) | Yes / Yes / In progress |
+| `BubbleLayer` (weighted bubbles) | Maps | **Fails closed**: the Maps overlay adapter accepts only the exact `PointLayer` component, and `BubbleLayer` is a wrapper around it | Accept `BubbleLayer` through the point adapter | #176 C | No / No / No |
+| `ClusterLayer` (clusters, counts, metrics, expansion, leaves/members, stable selection) | Maps | Supported; Rust aggregation | Clusters still use the projected path; Fast verdict | #154 / #60 (closed), #176 | Yes / Yes / In progress |
+| `FlowLayer` (lines/routes, weighted directional flows) | Maps | Supported, GPU-retained | MapLibre/Leaflet comparison and Fast verdict | #197 (closed), #176 | Yes / Yes / In progress |
+| `GeoJsonLayer` (mixed geometry, polygons with holes) | Maps | Supported, GPU-retained | Fast verdict | #161 (closed), #176 | Yes / Yes / In progress |
+| `HeatLayer` (density and masked scalar field, contours) | Maps | Supported, GPU raster with Canvas fallback | Canvas fallback parity gaps; terrain drape | #470, #476 | Yes / Yes / Verified on one hardware journey (#171) |
+| `HeatFieldLayer` | Maps | **Fails closed**: it wraps `HeatLayer` but does not carry the heat-layer marker the Maps adapter recognizes | Mark it as a heat layer (same renderer as `HeatLayer`) | #176 C | No / No / No |
+| `BeeLineMeasurementLayer` | Maps | Supported, controlled measurement with mode arbitration | Dense-measurement profiling | #174 A (closed; B–E below) | Partial / Partial / Not yet |
+| `GeoJsonEditorLayer` (geometry editing, snapping, history, constraints) | Maps | **Fails closed**; editing remains MapLibre-backed | First-party geometry editing (#174 phases B–E). #174 closed after phase A, so this has no open owner yet | #174 (closed) | No / No / No |
+| `MapLayers` slot | Runtime-independent | Supported; children are treated as layers | None known | — | Not runtime work |
+
+### Native Map Data
+
+| Public workflow / API | Intended runtime | Today on `flatRuntime="maps"` | Outstanding gap | Owner | D / C / F |
+| --- | --- | --- | --- | --- | --- |
+| `MapEngineProvider`, `MapDataset`, `ensureMapsAggregationWasm`, `createPointAggregationIndex` | Runtime-independent data | Supported; Rust aggregation with the no-WASM/SSR boundary of #47 | Flow computational-authority audit | #75 / #78 | Developed |
+| `GeoPointLayer`, `GeoClusterLayer`, `GeoHeatLayer`, `GeoFlowLayer`, `EngineGeoJsonLayer` | Maps | **Fails closed**: each one wraps `PointLayer`/`ClusterLayer`/`HeatLayer`/`FlowLayer`/`GeoJsonLayer`, and the Maps adapter only accepts those exact components | Resolve the dataset-bound wrappers to their underlying layer | #176 C | No / No / No |
+
+### Convenience Maps
+
+| Public workflow / API | Intended runtime | Today on `flatRuntime="maps"` | Outstanding gap | Owner | D / C / F |
+| --- | --- | --- | --- | --- | --- |
+| `HeatMap`, `HeatFieldMap`, `FlatHeatMap`, `FlatHeatFieldMap` | Maps opt-in, MapLibre default | Supported through the optional `flatRuntime` prop plus `tileset`/`tilesetStyle`/`tilesetLayers`/tile props (#441, #463); the bee-line measurement layer mounts only when measurement props are supplied. `/features/?feature=heat` asserts no MapLibre canvas (`e2e/maps-features-page.spec.ts`) | Default cutover | #176 C, D | Yes / Yes / Verified on one hardware journey (#171) |
+| `ClusteredMap`, `FlatClusteredMap` | Maps opt-in, MapLibre default | Supported through the optional `flatRuntime` prop (`src/maps-cluster-canvas-runtime.test.tsx`, features page). No `tileset` props | Tileset basemap props; default cutover | #176 C, D | Yes / Yes / In progress |
+| `TemporalClusteredMap`, `TemporalHeatMap` | Maps opt-in, MapLibre default | Supported; they inherit `flatRuntime` from `ClusteredMap`/`HeatMap` and share one clock (`e2e/maps-temporal-composition.spec.ts`) | Picking while features move; Fast verdict | #172 | Yes / Partial / In progress |
+| `PointMap`, `FlatPointMap` | Maps opt-in, MapLibre default | **MapLibre only**: no `flatRuntime` prop | Add the opt-in; the layer is already supported | #176 C | No / No / No |
+| `BubbleMap`, `FlatBubbleMap` | Maps opt-in, MapLibre default | **MapLibre only**: no `flatRuntime` prop, and `BubbleLayer` fails closed on Maps | Add the opt-in after `BubbleLayer` is accepted | #176 C | No / No / No |
+| `FlowMap`, `FlatFlowMap` | Maps opt-in, MapLibre default | **MapLibre only**: no `flatRuntime` prop | Add the opt-in; the layer is already supported | #176 C | No / No / No |
+| `GeoJsonMap`, `FlatGeoJsonMap` | Maps opt-in, MapLibre default | **MapLibre only**: no `flatRuntime` prop | Add the opt-in; the layer is already supported | #176 C | No / No / No |
+| `EditableGeoJsonMap` | Maps after first-party editing | **MapLibre only**: no `flatRuntime` prop, and `GeoJsonEditorLayer` fails closed | First-party geometry editing first | #174 (closed) | No / No / No |
+| Data-only GeoJSON operations and transforms (`createGeoJsonTransitionPlan`, Boolean operations, containment, clipping, validation) | Runtime-independent (TypeScript reference, Rust where proven) | Usable as data APIs; runtime transition parity is not complete | Phases B–E | #173 | Phase A only |
+
+### Gaps this inventory found
+
+- Four Convenience Map families (`PointMap`, `BubbleMap`, `FlowMap`, `GeoJsonMap`) cannot select the first-party runtime even though their layers mostly already run there. This is the rest of the approved #176 C opt-in.
+- Wrapper components fail closed on the Maps runtime because the overlay adapter matches exact component identities: `BubbleLayer`, `HeatFieldLayer` and the five Native Map Data layers. A user composing them under `flatRuntime="maps"` gets an error, not a hidden MapLibre map, which is the intended fail-closed behavior, but they are not yet first-party workflows.
+- First-party geometry editing (`GeoJsonEditorLayer`, `EditableGeoJsonMap`, draggable points) has no open owning issue since #174 closed after phase A.
+
 ## Near-term order
 
 1. Finish the **Fast** gate for dense points/clusters without broadening semantics.
