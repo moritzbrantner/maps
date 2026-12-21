@@ -9,6 +9,11 @@ import type { MapLibreMapStyle, MapSurfaceController } from "./map-display";
 import { MapView } from "./map-view";
 import { BeeLineMeasurementLayer } from "./measurement-map-layer";
 import { PointLayer } from "./point-layer";
+import { FlatGeoJsonMap } from "./flat-geojson-map";
+import { FlatFlowMap, FlowMap } from "./flow-map";
+import { GeoJsonMap } from "./geojson-map";
+import { GeoPointLayer, MapDataset, MapEngineProvider } from "./map-native-components";
+import { BubbleMap, FlatBubbleMap, FlatPointMap, PointMap } from "./point-map";
 
 const { cameraFrames, renderedFeatureQueries } = vi.hoisted(() => ({
   cameraFrames: { present: null as null | (() => void) },
@@ -1054,6 +1059,72 @@ describe('MapView flatRuntime="maps" background-only style', () => {
     expect(() => renderBackground(backgroundStyle({}, extra))).toThrow(
       /only as the sole layer of a source-free style/,
     );
+  });
+});
+
+describe('Convenience Maps opt in to flatRuntime="maps"', () => {
+  const points = [
+    { id: "berlin", latitude: 52.52, longitude: 13.405, metrics: { weight: 2 } },
+    { id: "paris", latitude: 48.85, longitude: 2.35, metrics: { weight: 1 } },
+  ];
+  const flows = [{ from: [13.405, 52.52] as [number, number], id: "route", to: [2.35, 48.85] as [number, number] }];
+  const geoJson = {
+    features: [
+      { geometry: { coordinates: [13.405, 52.52], type: "Point" }, properties: {}, type: "Feature" },
+      { geometry: { coordinates: [2.35, 48.85], type: "Point" }, properties: {}, type: "Feature" },
+    ],
+    type: "FeatureCollection",
+  } as const;
+
+  test.each([
+    ["PointMap", <PointMap flatRuntime="maps" mapLabel="Convenience map" points={points} />, 2],
+    ["FlatPointMap", <FlatPointMap flatRuntime="maps" mapLabel="Convenience map" points={points} />, 2],
+    ["BubbleMap", <BubbleMap flatRuntime="maps" mapLabel="Convenience map" points={points} />, 2],
+    ["FlatBubbleMap", <FlatBubbleMap flatRuntime="maps" mapLabel="Convenience map" points={points} />, 2],
+    [
+      "FlowMap",
+      <FlowMap flatRuntime="maps" flows={flows} mapLabel="Convenience map" showEndpoints={false} />,
+      1,
+    ],
+    [
+      "FlatFlowMap",
+      <FlatFlowMap flatRuntime="maps" flows={flows} mapLabel="Convenience map" showEndpoints={false} />,
+      1,
+    ],
+    ["GeoJsonMap", <GeoJsonMap flatRuntime="maps" geoJson={geoJson} mapLabel="Convenience map" />, 2],
+    [
+      "FlatGeoJsonMap",
+      <FlatGeoJsonMap flatRuntime="maps" geoJson={geoJson} mapLabel="Convenience map" />,
+      2,
+    ],
+  ])("%s renders its layer on the first-party runtime without MapLibre", async (_name, map, count) => {
+    render(map);
+
+    const element = screen.getByLabelText("Convenience map");
+    await waitFor(() => {
+      expect(element.getAttribute("data-map-ready")).toBe("true");
+      expect(getBaseCanvas(element)).toBeTruthy();
+      expect(getOverlayCanvas(element).getAttribute("data-map-overlay-primitives")).toBe(
+        String(count),
+      );
+    });
+    expect(element.querySelector(".maplibregl-canvas")).toBeNull();
+  });
+
+  test("resolves Native Map Data layers against a MapDataset declared inside the Map View", async () => {
+    render(
+      <MapEngineProvider>
+        <MapView flatRuntime="maps" fitToData={false} mapLabel="Native data map" mapStyle={{ tiles: false }}>
+          <MapDataset id="cities" kind="geo-points" points={points} />
+          <GeoPointLayer datasetId="cities" />
+        </MapView>
+      </MapEngineProvider>,
+    );
+
+    const element = screen.getByLabelText("Native data map");
+    await waitFor(() => {
+      expect(getOverlayCanvas(element).getAttribute("data-map-overlay-primitives")).toBe("2");
+    });
   });
 });
 

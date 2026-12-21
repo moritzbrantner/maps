@@ -4,6 +4,15 @@
 
 ### Minor Changes
 
+- More Convenience Maps and Map Layers run on `flatRuntime="maps"` (#176 C). `PointMap`,
+  `BubbleMap`, `FlowMap` and `GeoJsonMap` (and their `Flat*` variants, including
+  `FlatGeoJsonMap`) take an optional `flatRuntime` prop; MapLibre stays the default. On the
+  first-party runtime the bee-line measurement layer mounts only when measurement props are
+  given, as in `HeatMap`. `BubbleLayer`, `HeatFieldLayer` and the Native Map Data layers
+  (`GeoPointLayer`, `GeoClusterLayer`, `GeoHeatLayer`, `GeoFlowLayer`, `EngineGeoJsonLayer`)
+  no longer fail closed there: the Maps overlay resolves each wrapper to the layer it renders
+  (Native Map Data layers read the `MapDataset`s registered with their `MapEngineProvider`,
+  including ones declared inside the Map View). Draggable points still fail closed.
 - Tileset style layers draw on the Canvas2D fallback (#346). Without WebGPU (or after a
   WebGPU device loss), `MapView tilesetLayers` (`fill`, `line`, `circle` and `symbol`,
   including dashes, `fill-pattern`, `line-pattern`, SDF text with halos and icons) draw from
