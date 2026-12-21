@@ -3,12 +3,26 @@
 //
 // Maps arranges a production build of the mixed-layer acceptance Map View and owns the
 // user journey and its map-domain work counters; runtime-profiler owns Chromium launch,
-// tracing, normalization and the immutable bundle. The journey writes its Maps-side
+// tracing, normalization and the immutable bundle. The journey appends its Maps-side
 // observation (per-phase WASM crossings/draws, pointer latency, long tasks, frame
-// intervals and JS heap) to MAPS_MIXED_LAYER_OBSERVATION when that path is set.
+// intervals and JS heap) as one JSON line to MAPS_MIXED_LAYER_OBSERVATIONS when that
+// path is set, and records a failure next to it in `<path>.error`.
+//
+// MAPS_MIXED_LAYER_SITE serves an already built site instead of building this checkout:
+// the parent/candidate comparison builds each revision once and drives both with this
+// one journey, so both run the same workload. MAPS_RUNTIME_PROFILE_IMPLEMENTATION names
+// the side (`reference` or `candidate`) in the observation.
 
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -27,7 +41,6 @@ const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const scenario = JSON.parse(
   readFileSync(path.join(rootDir, "engine-scenarios", "mixed-layer-journey-v1.json"), "utf8"),
 );
-const viteEntry = path.join(rootDir, "node_modules", "vite", "bin", "vite.js");
 const BUILD_TIMEOUT_MS = 180_000;
 const STAGE_TIMEOUT_MS = 15_000;
 const HOVER_ROUNDS = 3;
@@ -63,46 +76,83 @@ declare global {
   }
 }
 
+export const MIXED_LAYER_SCENARIO_ID: string = scenario.id;
+export const MIXED_LAYER_VIEWPORT = {
+  width: scenario.viewport.width as number,
+  height: scenario.viewport.height as number,
+};
+const IMPLEMENTATIONS = new Set(["candidate", "reference"]);
+
 export async function run({ page }: { page: Page }) {
+  const output = process.env.MAPS_MIXED_LAYER_OBSERVATIONS;
   const tempRoot = mkdtempSync(path.join(os.tmpdir(), "maps-mixed-layer-profile-"));
   let server: Server | undefined;
   try {
-    const outDir = path.join(tempRoot, "site");
-    buildAcceptanceSite(tempRoot, outDir);
-    server = await serveStatic(outDir);
+    const implementation = process.env.MAPS_RUNTIME_PROFILE_IMPLEMENTATION ?? "candidate";
+    if (!IMPLEMENTATIONS.has(implementation)) {
+      throw new Error(`unknown MAPS_RUNTIME_PROFILE_IMPLEMENTATION ${implementation}`);
+    }
+    let site = process.env.MAPS_MIXED_LAYER_SITE;
+    if (!site) {
+      site = path.join(tempRoot, "site");
+      buildMixedLayerSite(rootDir, site);
+    }
+    server = await serveStatic(path.resolve(site));
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("static server has no port");
-    const observation = await profileJourney(page, `http://127.0.0.1:${address.port}`);
-    const output = process.env.MAPS_MIXED_LAYER_OBSERVATION;
-    if (output) writeFileSync(output, `${JSON.stringify(observation, null, 2)}\n`);
+    const observation = {
+      implementation,
+      ...(await profileJourney(page, `http://127.0.0.1:${address.port}`)),
+    };
+    if (output) appendFileSync(output, `${JSON.stringify(observation)}\n`);
+    return observation;
+  } catch (error) {
+    // runtime-profiler discards the journey's own output; keep the reason for the verifier.
+    if (output) writeFileSync(`${output}.error`, `${(error as Error)?.stack ?? String(error)}\n`);
+    throw error;
   } finally {
     await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
     rmSync(tempRoot, { force: true, recursive: true });
   }
 }
 
-/** A production build of the existing acceptance page, served with the built WASM package. */
-function buildAcceptanceSite(tempRoot: string, outDir: string) {
-  const config = path.join(tempRoot, "vite.mixed-layer.config.mjs");
-  writeFileSync(
-    config,
-    `import base from ${JSON.stringify(path.join(rootDir, "vite.config.ts"))};
+/**
+ * A production build of `sourceRoot`'s acceptance page, served with its built WASM package.
+ * `sourceRoot` is this checkout or another revision's (the parent comparison's reference),
+ * built with that revision's own Vite config, dependencies and `dist/wasm`.
+ */
+export function buildMixedLayerSite(sourceRoot: string, outDir: string) {
+  const source = path.resolve(sourceRoot);
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), "maps-mixed-layer-build-"));
+  try {
+    const config = path.join(tempRoot, "vite.mixed-layer.config.mjs");
+    writeFileSync(
+      config,
+      `import base from ${JSON.stringify(path.join(source, "vite.config.ts"))};
 export default {
   ...base,
   configFile: false,
-  root: ${JSON.stringify(rootDir)},
+  root: ${JSON.stringify(source)},
   logLevel: "warn",
   build: {
     ...base.build,
     emptyOutDir: true,
-    outDir: ${JSON.stringify(outDir)},
-    rollupOptions: { input: { reference: ${JSON.stringify(path.join(rootDir, "demo-reference", "index.html"))} } },
+    outDir: ${JSON.stringify(path.resolve(outDir))},
+    rollupOptions: { input: { reference: ${JSON.stringify(path.join(source, "demo-reference", "index.html"))} } },
   },
 };
 `,
-  );
+    );
+    buildSite(source, config, path.resolve(outDir));
+  } finally {
+    rmSync(tempRoot, { force: true, recursive: true });
+  }
+}
+
+function buildSite(source: string, config: string, outDir: string) {
+  const viteEntry = path.join(source, "node_modules", "vite", "bin", "vite.js");
   const result = spawnSync("bun", [viteEntry, "build", "--config", config], {
-    cwd: rootDir,
+    cwd: source,
     encoding: "utf8",
     env: { ...process.env, VITE_MAPS_WASM_SHOWCASE: "1" },
     timeout: BUILD_TIMEOUT_MS,
@@ -113,7 +163,7 @@ export default {
   // The measured package is the built dist/wasm artifact, never a stale public/ copy.
   mkdirSync(path.join(outDir, "wasm"), { recursive: true });
   for (const file of ["maps_wasm.js", "maps_wasm_bg.wasm"]) {
-    copyFileSync(path.join(rootDir, "dist", "wasm", file), path.join(outDir, "wasm", file));
+    copyFileSync(path.join(source, "dist", "wasm", file), path.join(outDir, "wasm", file));
   }
 }
 
@@ -346,7 +396,6 @@ async function profileJourney(page: Page, origin: string) {
       ],
     },
     unavailable: [
-      "reference/parent comparison: no other implementation runs this journey",
       "GPU completion time (frame intervals are requestAnimationFrame intervals)",
     ],
   };
