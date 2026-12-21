@@ -26,7 +26,7 @@ import {
   type RasterMapStyle,
 } from "./map-display";
 import type { MapContextMenuContext, MapFeatureInteractionProps } from "./map-interaction";
-import { MapView } from "./map-view";
+import { MapView, type FlatMapRuntime } from "./map-view";
 import { GeoJsonLayer, type GeoJsonLayerProps } from "./geojson-layer";
 import { BeeLineMeasurementLayer } from "./measurement-map-layer";
 import type { MapMeasurementProps } from "./measurement";
@@ -48,6 +48,13 @@ export type PointMapProps<TProperties extends Record<string, unknown> = Record<s
   filterPoint?: MapPointFilter<TProperties>;
   fitBoundsPadding?: number;
   fitToData?: boolean;
+  /**
+   * The Flat Map runtime. `"maps"` runs the first-party Rust/WASM runtime with a raster
+   * `mapStyle` (a style URL fails closed); draggable points remain MapLibre-only and fail
+   * closed there. The bee-line measurement layer mounts only when measurement props are given.
+   * MapLibre stays the default.
+   */
+  flatRuntime?: FlatMapRuntime;
   geoJson?: GeoJsonMapSource<TProperties>;
   geoJsonOptions?: GeoJsonSourceOptions<TProperties>;
   geoJsonOverlay?: GeoJsonOverlayMode;
@@ -125,6 +132,7 @@ export function PointMap<TProperties extends Record<string, unknown> = Record<st
   className,
   fitBoundsPadding = 56,
   fitToData = true,
+  flatRuntime,
   initialViewState,
   mapLabel = "Interactive point map",
   mapStyle = defaultRasterMapStyle,
@@ -169,6 +177,7 @@ export function PointMap<TProperties extends Record<string, unknown> = Record<st
       defaultViewState={defaultViewState}
       fitBoundsPadding={fitBoundsPadding}
       fitToData={fitToData}
+      flatRuntime={flatRuntime}
       initialViewState={initialViewState}
       mapDisplay={mapDisplay}
       mapLabel={mapLabel}
@@ -194,16 +203,18 @@ export function PointMap<TProperties extends Record<string, unknown> = Record<st
         {...(props as React.ComponentProps<typeof PointLayer<TProperties>>)}
         points={resolvedPoints}
       />
-      <BeeLineMeasurementLayer
-        measurementDistanceFormat={measurementDistanceFormat}
-        measurementDraftLineColor={measurementDraftLineColor}
-        measurementLineColor={measurementLineColor}
-        measurementMode={measurementMode}
-        measurements={measurements}
-        onMeasurementCreate={onMeasurementCreate}
-        onMeasurementDraftChange={onMeasurementDraftChange}
-        onMeasurementSelect={onMeasurementSelect}
-      />
+      {flatRuntime !== "maps" || measurementMode !== undefined || measurements !== undefined ? (
+        <BeeLineMeasurementLayer
+          measurementDistanceFormat={measurementDistanceFormat}
+          measurementDraftLineColor={measurementDraftLineColor}
+          measurementLineColor={measurementLineColor}
+          measurementMode={measurementMode}
+          measurements={measurements}
+          onMeasurementCreate={onMeasurementCreate}
+          onMeasurementDraftChange={onMeasurementDraftChange}
+          onMeasurementSelect={onMeasurementSelect}
+        />
+      ) : null}
       {children}
     </MapView>
   );
@@ -215,6 +226,7 @@ export function BubbleMap<TProperties extends Record<string, unknown> = Record<s
   className,
   fitBoundsPadding = 56,
   fitToData = true,
+  flatRuntime,
   initialViewState,
   mapLabel = "Interactive point map",
   mapStyle = defaultRasterMapStyle,
@@ -259,6 +271,7 @@ export function BubbleMap<TProperties extends Record<string, unknown> = Record<s
       defaultViewState={defaultViewState}
       fitBoundsPadding={fitBoundsPadding}
       fitToData={fitToData}
+      flatRuntime={flatRuntime}
       initialViewState={initialViewState}
       mapDisplay={mapDisplay}
       mapLabel={mapLabel}
@@ -281,16 +294,18 @@ export function BubbleMap<TProperties extends Record<string, unknown> = Record<s
         />
       ) : null}
       <BubbleLayer {...(props as React.ComponentProps<typeof BubbleLayer<TProperties>>)} points={resolvedPoints} />
-      <BeeLineMeasurementLayer
-        measurementDistanceFormat={measurementDistanceFormat}
-        measurementDraftLineColor={measurementDraftLineColor}
-        measurementLineColor={measurementLineColor}
-        measurementMode={measurementMode}
-        measurements={measurements}
-        onMeasurementCreate={onMeasurementCreate}
-        onMeasurementDraftChange={onMeasurementDraftChange}
-        onMeasurementSelect={onMeasurementSelect}
-      />
+      {flatRuntime !== "maps" || measurementMode !== undefined || measurements !== undefined ? (
+        <BeeLineMeasurementLayer
+          measurementDistanceFormat={measurementDistanceFormat}
+          measurementDraftLineColor={measurementDraftLineColor}
+          measurementLineColor={measurementLineColor}
+          measurementMode={measurementMode}
+          measurements={measurements}
+          onMeasurementCreate={onMeasurementCreate}
+          onMeasurementDraftChange={onMeasurementDraftChange}
+          onMeasurementSelect={onMeasurementSelect}
+        />
+      ) : null}
       {children}
     </MapView>
   );
@@ -410,15 +425,20 @@ function useBubbleMapPointProps<TProperties extends Record<string, unknown>>(
     filterPoint(point) {
       return featureById.has(point.id);
     },
-    draggable(feature) {
-      const bubbleFeature = featureById.get(feature.point.id);
+    // Drag props are only forwarded when supplied: `flatRuntime="maps"` fails closed on any of them.
+    ...(draggable === undefined
+      ? {}
+      : {
+          draggable(feature: PointMapFeature<TProperties>) {
+            const bubbleFeature = featureById.get(feature.point.id);
 
-      if (!bubbleFeature) {
-        return false;
-      }
+            if (!bubbleFeature) {
+              return false;
+            }
 
-      return typeof draggable === "function" ? draggable(bubbleFeature) : draggable === true;
-    },
+            return typeof draggable === "function" ? draggable(bubbleFeature) : draggable === true;
+          },
+        }),
     getPointColor(feature) {
       const bubbleFeature = featureById.get(feature.point.id);
 
@@ -428,20 +448,28 @@ function useBubbleMapPointProps<TProperties extends Record<string, unknown>>(
       return featureById.get(feature.point.id)?.radius ?? minRadius;
     },
     mapLabel: pointProps.mapLabel ?? "Interactive bubble map",
-    onFeatureDrag(feature, coordinates) {
-      const bubbleFeature = featureById.get(feature.point.id);
+    ...(onFeatureDrag
+      ? {
+          onFeatureDrag(feature: PointMapFeature<TProperties>, coordinates: [number, number]) {
+            const bubbleFeature = featureById.get(feature.point.id);
 
-      if (bubbleFeature) {
-        onFeatureDrag?.(bubbleFeature, coordinates);
-      }
-    },
-    onFeatureDragEnd(feature, coordinates) {
-      const bubbleFeature = featureById.get(feature.point.id);
+            if (bubbleFeature) {
+              onFeatureDrag(bubbleFeature, coordinates);
+            }
+          },
+        }
+      : {}),
+    ...(onFeatureDragEnd
+      ? {
+          onFeatureDragEnd(feature: PointMapFeature<TProperties>, coordinates: [number, number]) {
+            const bubbleFeature = featureById.get(feature.point.id);
 
-      if (bubbleFeature) {
-        onFeatureDragEnd?.(bubbleFeature, coordinates);
-      }
-    },
+            if (bubbleFeature) {
+              onFeatureDragEnd(bubbleFeature, coordinates);
+            }
+          },
+        }
+      : {}),
     onFeatureSelect(feature) {
       onFeatureSelect?.(feature ? featureById.get(feature.point.id) ?? null : null);
     },

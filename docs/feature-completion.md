@@ -130,12 +130,12 @@ How to read it:
 | Public workflow / API | Intended runtime | Today on `flatRuntime="maps"` | Outstanding gap | Owner | D / C / F |
 | --- | --- | --- | --- | --- | --- |
 | `PointLayer` (points, labels, filtering, selection) | Maps | Supported, GPU-retained | Draggable points fail closed (`draggable`, `onFeatureDrag*`) | #174 (editing) | Yes / Yes / In progress |
-| `BubbleLayer` (weighted bubbles) | Maps | **Fails closed**: the Maps overlay adapter accepts only the exact `PointLayer` component, and `BubbleLayer` is a wrapper around it | Accept `BubbleLayer` through the point adapter | #176 C | No / No / No |
+| `BubbleLayer` (weighted bubbles) | Maps | Supported: the overlay adapter sizes the points through the point path, with the same weighting as MapLibre (`src/maps-wrapper-layers.test.tsx`). Draggable bubbles fail closed like `PointLayer` | Browser evidence; Fast verdict | #176 | Yes / Partial (unit only) / Not yet |
 | `ClusterLayer` (clusters, counts, metrics, expansion, leaves/members, stable selection) | Maps | Supported; Rust aggregation | Clusters still use the projected path; Fast verdict | #154 / #60 (closed), #176 | Yes / Yes / In progress |
 | `FlowLayer` (lines/routes, weighted directional flows) | Maps | Supported, GPU-retained | MapLibre/Leaflet comparison and Fast verdict | #197 (closed), #176 | Yes / Yes / In progress |
 | `GeoJsonLayer` (mixed geometry, polygons with holes) | Maps | Supported, GPU-retained | Fast verdict | #161 (closed), #176 | Yes / Yes / In progress |
 | `HeatLayer` (density and masked scalar field, contours) | Maps | Supported, GPU raster with Canvas fallback | Canvas fallback parity gaps; terrain drape | #470, #476 | Yes / Yes / Verified on one hardware journey (#171) |
-| `HeatFieldLayer` | Maps | **Fails closed**: it wraps `HeatLayer` but does not carry the heat-layer marker the Maps adapter recognizes | Mark it as a heat layer (same renderer as `HeatLayer`) | #176 C | No / No / No |
+| `HeatFieldLayer` | Maps | Supported: resolves to `HeatLayer` with `heatmapSurfaceMode="field"` (`src/maps-wrapper-layers.test.tsx`) | Browser evidence for the wrapper; heat gaps as `HeatLayer` | #176, #470 | Yes / Partial (unit only) / Not yet |
 | `BeeLineMeasurementLayer` | Maps | Supported, controlled measurement with mode arbitration | Dense-measurement profiling | #174 A (closed; B–E below) | Partial / Partial / Not yet |
 | `GeoJsonEditorLayer` (geometry editing, snapping, history, constraints) | Maps | **Fails closed**; editing remains MapLibre-backed | First-party geometry editing (#174 phases B–E). #174 closed after phase A, so this has no open owner yet | #174 (closed) | No / No / No |
 | `MapLayers` slot | Runtime-independent | Supported; children are treated as layers | None known | — | Not runtime work |
@@ -145,7 +145,7 @@ How to read it:
 | Public workflow / API | Intended runtime | Today on `flatRuntime="maps"` | Outstanding gap | Owner | D / C / F |
 | --- | --- | --- | --- | --- | --- |
 | `MapEngineProvider`, `MapDataset`, `ensureMapsAggregationWasm`, `createPointAggregationIndex` | Runtime-independent data | Supported; Rust aggregation with the no-WASM/SSR boundary of #47 | Flow computational-authority audit | #75 / #78 | Developed |
-| `GeoPointLayer`, `GeoClusterLayer`, `GeoHeatLayer`, `GeoFlowLayer`, `EngineGeoJsonLayer` | Maps | **Fails closed**: each one wraps `PointLayer`/`ClusterLayer`/`HeatLayer`/`FlowLayer`/`GeoJsonLayer`, and the Maps adapter only accepts those exact components | Resolve the dataset-bound wrappers to their underlying layer | #176 C | No / No / No |
+| `GeoPointLayer`, `GeoClusterLayer`, `GeoHeatLayer`, `GeoFlowLayer`, `EngineGeoJsonLayer` | Maps | Supported: each resolves to its underlying layer over the `MapDataset` registered with the `MapEngineProvider`, including datasets declared inside the Map View (`src/maps-wrapper-layers.test.tsx`, `src/maps-map-view.test.tsx`). No provider fails closed | Browser evidence; Fast verdict | #176 | Yes / Partial (unit only) / Not yet |
 
 ### Convenience Maps
 
@@ -154,17 +154,16 @@ How to read it:
 | `HeatMap`, `HeatFieldMap`, `FlatHeatMap`, `FlatHeatFieldMap` | Maps opt-in, MapLibre default | Supported through the optional `flatRuntime` prop plus `tileset`/`tilesetStyle`/`tilesetLayers`/tile props (#441, #463); the bee-line measurement layer mounts only when measurement props are supplied. `/features/?feature=heat` asserts no MapLibre canvas (`e2e/maps-features-page.spec.ts`) | Default cutover | #176 C, D | Yes / Yes / Verified on one hardware journey (#171) |
 | `ClusteredMap`, `FlatClusteredMap` | Maps opt-in, MapLibre default | Supported through the optional `flatRuntime` prop (`src/maps-cluster-canvas-runtime.test.tsx`, features page). No `tileset` props | Tileset basemap props; default cutover | #176 C, D | Yes / Yes / In progress |
 | `TemporalClusteredMap`, `TemporalHeatMap` | Maps opt-in, MapLibre default | Supported; they inherit `flatRuntime` from `ClusteredMap`/`HeatMap` and share one clock (`e2e/maps-temporal-composition.spec.ts`) | Picking while features move; Fast verdict | #172 | Yes / Partial / In progress |
-| `PointMap`, `FlatPointMap` | Maps opt-in, MapLibre default | **MapLibre only**: no `flatRuntime` prop | Add the opt-in; the layer is already supported | #176 C | No / No / No |
-| `BubbleMap`, `FlatBubbleMap` | Maps opt-in, MapLibre default | **MapLibre only**: no `flatRuntime` prop, and `BubbleLayer` fails closed on Maps | Add the opt-in after `BubbleLayer` is accepted | #176 C | No / No / No |
-| `FlowMap`, `FlatFlowMap` | Maps opt-in, MapLibre default | **MapLibre only**: no `flatRuntime` prop | Add the opt-in; the layer is already supported | #176 C | No / No / No |
-| `GeoJsonMap`, `FlatGeoJsonMap` | Maps opt-in, MapLibre default | **MapLibre only**: no `flatRuntime` prop | Add the opt-in; the layer is already supported | #176 C | No / No / No |
+| `PointMap`, `FlatPointMap` | Maps opt-in, MapLibre default | Supported through the optional `flatRuntime` prop (`src/maps-map-view.test.tsx`); draggable points fail closed. No `tileset` props | Browser evidence; tileset basemap props; default cutover | #176 C, D | Yes / Partial (unit only) / Not yet |
+| `BubbleMap`, `FlatBubbleMap` | Maps opt-in, MapLibre default | Supported through the optional `flatRuntime` prop (`src/maps-map-view.test.tsx`); draggable bubbles fail closed. No `tileset` props | Browser evidence; tileset basemap props; default cutover | #176 C, D | Yes / Partial (unit only) / Not yet |
+| `FlowMap`, `FlatFlowMap` | Maps opt-in, MapLibre default | Supported through the optional `flatRuntime` prop (`src/maps-map-view.test.tsx`). No `tileset` props | Browser evidence; tileset basemap props; default cutover | #176 C, D | Yes / Partial (unit only) / Not yet |
+| `GeoJsonMap`, `FlatGeoJsonMap` | Maps opt-in, MapLibre default | Supported through the optional `flatRuntime` prop (`src/maps-map-view.test.tsx`). `/features/?feature=polygons` now uses `GeoJsonMap` and asserts no MapLibre canvas (`e2e/maps-features-page.spec.ts`). No `tileset` props | Picking on the map in the browser; tileset basemap props; default cutover | #176 C, D | Yes / Partial / Not yet |
 | `EditableGeoJsonMap` | Maps after first-party editing | **MapLibre only**: no `flatRuntime` prop, and `GeoJsonEditorLayer` fails closed | First-party geometry editing first | #174 (closed) | No / No / No |
 | Data-only GeoJSON operations and transforms (`createGeoJsonTransitionPlan`, Boolean operations, containment, clipping, validation) | Runtime-independent (TypeScript reference, Rust where proven) | Usable as data APIs; runtime transition parity is not complete | Phases B–E | #173 | Phase A only |
 
 ### Gaps this inventory found
 
-- Four Convenience Map families (`PointMap`, `BubbleMap`, `FlowMap`, `GeoJsonMap`) cannot select the first-party runtime even though their layers mostly already run there. This is the rest of the approved #176 C opt-in.
-- Wrapper components fail closed on the Maps runtime because the overlay adapter matches exact component identities: `BubbleLayer`, `HeatFieldLayer` and the five Native Map Data layers. A user composing them under `flatRuntime="maps"` gets an error, not a hidden MapLibre map, which is the intended fail-closed behavior, but they are not yet first-party workflows.
+- Resolved by #176 C: `PointMap`, `BubbleMap`, `FlowMap` and `GeoJsonMap` (and their `Flat*` variants) now take the optional `flatRuntime` prop, and the wrapper layers (`BubbleLayer`, `HeatFieldLayer` and the five Native Map Data layers) resolve to their underlying layer on the Maps runtime. The evidence is unit/jsdom only; browser evidence, `tileset` props on these Convenience Maps and the Fast verdict remain open.
 - First-party geometry editing (`GeoJsonEditorLayer`, `EditableGeoJsonMap`, draggable points) has no open owning issue since #174 closed after phase A.
 
 ## Near-term order

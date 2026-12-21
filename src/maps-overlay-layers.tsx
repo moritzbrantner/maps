@@ -16,6 +16,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactElement,
   type ReactNode,
 } from "react";
 
@@ -49,7 +50,13 @@ import {
 import { getGeometryCenter } from "./geojson-rendering";
 import { formatHeatLayerFeatureValue } from "./heat-layer-data";
 import type { HeatLayerFeature, HeatLayerProps } from "./heat-layer-types";
-import { MAP_LAYER_COMPONENT_KIND, type MapLayerComponent } from "./map-layer-component";
+import {
+  MAP_LAYER_COMPONENT_KIND,
+  MAP_LAYER_COMPONENT_RESOLVE,
+  type MapLayerComponent,
+  type MapLayerResolveContext,
+} from "./map-layer-component";
+import { useMapLayerResolveContext } from "./map-native-components";
 import type { MapFeatureInteractionProps } from "./map-interaction";
 import {
   createGeoJsonVectorRenderFrame,
@@ -71,9 +78,16 @@ import type {
   MapsHeatRasterRenderStep,
 } from "./maps-heat-layer-rendering";
 import { createPointClusterRenderFrame } from "./point-cluster-render-frame";
-import { PointLayer, type PointLayerProps } from "./point-layer";
+import {
+  BubbleLayer,
+  PointLayer,
+  type BubbleLayerFeature,
+  type BubbleLayerProps,
+  type PointLayerFeature,
+  type PointLayerProps,
+} from "./point-layer";
 
-import { createMapsNativeLayerRuntime } from "./maps-native-layer-runtime";
+import { createMapsNativeLayerRuntime, type MapsBubbleOptions } from "./maps-native-layer-runtime";
 import {
   captureOverlayMotionAnchors,
   invertOverlayMotionPoint,
@@ -241,6 +255,8 @@ type MapsOverlayEntry =
       runtimeKey: string;
     }
   | {
+      /** Set for `BubbleLayer`, which sizes the points by weight. */
+      bubble?: MapsBubbleOptions<AnyRecord>;
       kind: "point";
       prefix: string;
       props: PointLayerProps<AnyRecord>;
@@ -348,7 +364,11 @@ export const MapsOverlayLayers = forwardRef<MapsOverlayLayersController, MapsOve
     // Hover is the only interaction state this overlay renders from: a hover change
     // repaints the retained snapshot, while camera changes arrive via `redraw()`.
     const hovered = useMapHoveredFeature();
-    const entries = useMemo(() => collectOverlayEntries(children), [children]);
+    const layerResolveContext = useMapLayerResolveContext();
+    const entries = useMemo(
+      () => collectOverlayEntries(children, layerResolveContext),
+      [children, layerResolveContext],
+    );
     const hasHeatEntries = entries.some((entry) => entry.kind === "heat");
     const [HeatMount, setHeatMount] = useState<
       typeof import("./maps-heat-layer-mount").MapsHeatLayerMount | null
@@ -1098,6 +1118,7 @@ export const MapsOverlayLayers = forwardRef<MapsOverlayLayersController, MapsOve
 
 function collectOverlayEntries(
   children: ReactNode,
+  context: MapLayerResolveContext,
   path = "root",
   entries: MapsOverlayEntry[] = [],
 ) {
@@ -1109,81 +1130,141 @@ function collectOverlayEntries(
     // sampled time) does not move the stateful cluster and heat runtimes after it (#172 D).
     const childPath = `${path}.${child.key ?? index}`;
     if (child.type === Fragment) {
-      collectOverlayEntries((child.props as { children?: ReactNode }).children, childPath, entries);
+      collectOverlayEntries(
+        (child.props as { children?: ReactNode }).children,
+        context,
+        childPath,
+        entries,
+      );
       return;
     }
 
-    if (child.type === PointLayer) {
-      const props = child.props as PointLayerProps<AnyRecord>;
-      entries.push({
-        kind: "point",
-        prefix: props.layerId
-          ? `point:${props.layerId}`
-          : resolveLayerPrefix("point", child.key, childPath),
-        props,
-      });
-      return;
-    }
-
-    if (child.type === GeoJsonLayer) {
-      const props = child.props as GeoJsonLayerProps<AnyRecord>;
-      entries.push({
-        kind: "geojson",
-        prefix: props.layerId
-          ? `geojson:${props.layerId}`
-          : resolveLayerPrefix("geojson", child.key, childPath),
-        props,
-      });
-      return;
-    }
-
-    if (child.type === ClusterLayer) {
-      const props = child.props as ClusterLayerProps<AnyRecord>;
-      entries.push({
-        kind: "cluster",
-        prefix: props.layerId
-          ? `cluster:${props.layerId}`
-          : resolveLayerPrefix("cluster", child.key, childPath),
-        props,
-        runtimeKey: childPath,
-      });
-      return;
-    }
-
-    if (child.type === FlowLayer) {
-      const props = child.props as FlowLayerProps<AnyRecord>;
-      entries.push({
-        kind: "flow",
-        prefix: props.layerId
-          ? `flow:${props.layerId}`
-          : resolveLayerPrefix("flow", child.key, childPath),
-        props,
-      });
-      return;
-    }
-
-    if (isHeatLayerComponent(child.type)) {
-      entries.push({
-        kind: "heat",
-        props: child.props as HeatLayerProps<AnyRecord>,
-        runtimeKey: childPath,
-      });
-      return;
-    }
-
-    if (isMeasurementLayerComponent(child.type)) return;
-
-    throwUnsupportedMapsLayer();
+    collectOverlayElement(child, child.key, childPath, context, entries);
   });
 
   return entries;
 }
 
+function collectOverlayElement(
+  child: ReactElement,
+  key: string | null,
+  childPath: string,
+  context: MapLayerResolveContext,
+  entries: MapsOverlayEntry[],
+) {
+  // Wrapper layers (`HeatFieldLayer`, Native Map Data layers) resolve to the layer they render.
+  // The resolved layer keeps the wrapper's key and path, so its runtime state stays put.
+  const resolve = getMapLayerResolver(child.type);
+  if (resolve) {
+    const resolved = resolve(child.props as never, context);
+    if (resolved) collectOverlayElement(resolved, key, childPath, context, entries);
+    return;
+  }
+
+  if (child.type === BubbleLayer) {
+    const { getWeight, maxRadius, maxWeight, minRadius, weightMetric, ...props } =
+      child.props as BubbleLayerProps<AnyRecord>;
+    const bubbleColor = props.bubbleColor ?? "#2563eb";
+    entries.push({
+      bubble: { getWeight, maxRadius, maxWeight, minRadius, weightMetric },
+      kind: "point",
+      prefix: props.layerId
+        ? `point:${props.layerId}`
+        : resolveLayerPrefix("point", key, childPath),
+      props: {
+        ...(props as unknown as PointLayerProps<AnyRecord>),
+        getPointColor: props.getBubbleColor as PointLayerProps<AnyRecord>["getPointColor"],
+        getPointRadius: getBubbleRadius,
+        pointColor: bubbleColor,
+      },
+    });
+    return;
+  }
+
+  if (isMapLayerComponentKind(child.type, "dataset")) return;
+
+  if (child.type === PointLayer) {
+    const props = child.props as PointLayerProps<AnyRecord>;
+    entries.push({
+      kind: "point",
+      prefix: props.layerId
+        ? `point:${props.layerId}`
+        : resolveLayerPrefix("point", key, childPath),
+      props,
+    });
+    return;
+  }
+
+  if (child.type === GeoJsonLayer) {
+    const props = child.props as GeoJsonLayerProps<AnyRecord>;
+    entries.push({
+      kind: "geojson",
+      prefix: props.layerId
+        ? `geojson:${props.layerId}`
+        : resolveLayerPrefix("geojson", key, childPath),
+      props,
+    });
+    return;
+  }
+
+  if (child.type === ClusterLayer) {
+    const props = child.props as ClusterLayerProps<AnyRecord>;
+    entries.push({
+      kind: "cluster",
+      prefix: props.layerId
+        ? `cluster:${props.layerId}`
+        : resolveLayerPrefix("cluster", key, childPath),
+      props,
+      runtimeKey: childPath,
+    });
+    return;
+  }
+
+  if (child.type === FlowLayer) {
+    const props = child.props as FlowLayerProps<AnyRecord>;
+    entries.push({
+      kind: "flow",
+      prefix: props.layerId
+        ? `flow:${props.layerId}`
+        : resolveLayerPrefix("flow", key, childPath),
+      props,
+    });
+    return;
+  }
+
+  if (isHeatLayerComponent(child.type)) {
+    entries.push({
+      kind: "heat",
+      props: child.props as HeatLayerProps<AnyRecord>,
+      runtimeKey: childPath,
+    });
+    return;
+  }
+
+  if (isMeasurementLayerComponent(child.type)) return;
+
+  throwUnsupportedMapsLayer();
+}
+
+function getBubbleRadius(feature: PointLayerFeature<AnyRecord>) {
+  return (feature as BubbleLayerFeature<AnyRecord>).radius;
+}
+
 function isHeatLayerComponent(type: unknown) {
+  return isMapLayerComponentKind(type, "heat");
+}
+
+function isMapLayerComponentKind(type: unknown, kind: MapLayerComponent[typeof MAP_LAYER_COMPONENT_KIND]) {
   return (
     (typeof type === "function" || (typeof type === "object" && type !== null)) &&
-    (type as MapLayerComponent)[MAP_LAYER_COMPONENT_KIND] === "heat"
+    (type as MapLayerComponent)[MAP_LAYER_COMPONENT_KIND] === kind
   );
+}
+
+function getMapLayerResolver(type: unknown) {
+  return typeof type === "function" || (typeof type === "object" && type !== null)
+    ? (type as MapLayerComponent)[MAP_LAYER_COMPONENT_RESOLVE]
+    : undefined;
 }
 
 function createOverlaySnapshot(
@@ -1211,7 +1292,7 @@ function createOverlaySnapshot(
   for (const entry of entries) {
     switch (entry.kind) {
       case "point":
-        appendPointLayer(entry.props, surface, mutable, entry.prefix, nativeRuntime);
+        appendPointLayer(entry.props, surface, mutable, entry.prefix, nativeRuntime, entry.bubble);
         break;
       case "geojson":
         appendGeoJsonLayer(entry.props, surface, mutable, entry.prefix, geoJsonRuntimes);
@@ -1293,9 +1374,10 @@ function appendPointLayer(
   snapshot: MutableMapsOverlaySnapshot,
   prefix: string,
   runtime: ReturnType<typeof createMapsNativeLayerRuntime<AnyRecord>>,
+  bubble: MapsBubbleOptions<AnyRecord> | undefined,
 ) {
   assertNoUnsupportedPointDrag(props);
-  const frame = runtime.pointFrame(props, prefix);
+  const frame = runtime.pointFrame(props, prefix, bubble);
 
   for (const primitive of frame.primitives) {
     const feature = primitive.feature;
@@ -1785,7 +1867,7 @@ function assertNoUnsupportedPointDrag(
 
 function throwUnsupportedMapsLayer(): never {
   throw new Error(
-    "The direct-feature Maps runtime supports PointLayer, GeoJsonLayer, FlowLayer, and ClusterLayer, plus HeatLayer, through Maps-owned semantic adapters. Other map layer types remain explicitly MapLibre-backed.",
+    "The direct-feature Maps runtime supports PointLayer, GeoJsonLayer, FlowLayer, and ClusterLayer, plus HeatLayer, BubbleLayer, HeatFieldLayer and the Native Map Data layers, through Maps-owned semantic adapters. Other map layer types remain explicitly MapLibre-backed.",
   );
 }
 
@@ -1813,6 +1895,9 @@ export function MapsInteractionLayers({ children }: { children: ReactNode }) {
     if (child.type === Fragment) {
       return <MapsInteractionLayers>{(child.props as { children?: ReactNode }).children}</MapsInteractionLayers>;
     }
-    return isMeasurementLayerComponent(child.type) ? child : null;
+    // Measurement layers are interactive; `MapDataset` registers the data Native Map Data layers read.
+    return isMeasurementLayerComponent(child.type) || isMapLayerComponentKind(child.type, "dataset")
+      ? child
+      : null;
   })}</>;
 }

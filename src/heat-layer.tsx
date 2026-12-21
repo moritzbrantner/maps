@@ -36,7 +36,7 @@ import {
   type HeatLayerFlatRenderState,
 } from "./heat-layer-rendering";
 import { prepareHeatLayerColorRamp } from "./heat-surface";
-import { MAP_LAYER_COMPONENT_KIND } from "./map-layer-component";
+import { MAP_LAYER_COMPONENT_KIND, defineMapLayerResolver } from "./map-layer-component";
 import { MapSurfaceContext } from "./map-view";
 import { createScalarFieldGrid, type ScalarFieldGrid } from "./scalar-field";
 import {
@@ -574,5 +574,11 @@ export type HeatFieldLayerProps<TProperties = Record<string, unknown>> = Omit<
 export function HeatFieldLayer<TProperties = Record<string, unknown>>(
   props: HeatFieldLayerProps<TProperties>,
 ) {
+  return resolveHeatFieldLayer(props);
+}
+
+function resolveHeatFieldLayer<TProperties>(props: HeatFieldLayerProps<TProperties>) {
   return <HeatLayer {...props} heatmapSurfaceMode="field" />;
 }
+
+defineMapLayerResolver<HeatFieldLayerProps>(HeatFieldLayer, resolveHeatFieldLayer);

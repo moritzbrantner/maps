@@ -1,6 +1,11 @@
-import type { PointLayerProps, PointLayerFeature } from "./point-layer";
+import type { BubbleLayerProps, PointLayerProps, PointLayerFeature } from "./point-layer";
 import type { FlowLayerProps, FlowLayerFeature } from "./flow-layer";
-import { createPointLayerFeatures } from "./point-layer-data";
+import { createBubbleLayerFeatures, createPointLayerFeatures } from "./point-layer-data";
+
+export type MapsBubbleOptions<P> = Pick<
+  BubbleLayerProps<P>,
+  "getWeight" | "maxRadius" | "maxWeight" | "minRadius" | "weightMetric"
+>;
 import { createFlowLayerFeatures, createFlowPathCoordinates } from "./flow-layer-data";
 import {
   createCircleVectorRenderFrame,
@@ -53,11 +58,27 @@ export function createMapsNativeLayerRuntime<P = Record<string, unknown>>() {
   const points = new Map<string, PointState<P>>();
   const flows = new Map<string, FlowState<P>>();
   return {
-    pointFrame(props: PointLayerProps<P>, prefix: string) {
+    /** `bubble` sizes the points by weight, as `BubbleLayer` does; features gain `radius`/`value`. */
+    pointFrame(props: PointLayerProps<P>, prefix: string, bubble?: MapsBubbleOptions<P>) {
       let state = points.get(prefix);
-      const source = [props.points, props.filterPoint];
+      const source = bubble
+        ? [
+            props.points,
+            props.filterPoint,
+            bubble.getWeight,
+            bubble.maxRadius,
+            bubble.maxWeight,
+            bubble.minRadius,
+            bubble.weightMetric,
+          ]
+        : [props.points, props.filterPoint];
       if (!state || !same(state.source, source)) {
-        state = { source, features: createPointLayerFeatures(props.points, props) };
+        state = {
+          source,
+          features: bubble
+            ? createBubbleLayerFeatures(props.points, { ...bubble, filterPoint: props.filterPoint })
+            : createPointLayerFeatures(props.points, props),
+        };
         points.set(prefix, state);
       }
       const paint = [

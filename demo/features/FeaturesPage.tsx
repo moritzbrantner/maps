@@ -5,6 +5,7 @@ import {
   createMapScopedTimelineClock,
   FlowLayer,
   GeoJsonLayer,
+  GeoJsonMap,
   HeatMap,
   MapScopedTimelineControls,
   MapView,
@@ -386,24 +387,21 @@ function PolygonFeature() {
   const [selected, setSelected] = useState<string | null>(null);
   return (
     <>
-      <MapView
+      <GeoJsonMap
         className="engine-map"
         flatRuntime="maps"
         fitToData={false}
+        geoJson={polygonCollection}
         initialViewState={{ center: [9, 50.5], zoom: 3.5 }}
         mapLabel="GeoJSON features"
         mapStyle={featureBackground}
+        onSelectedFeatureIdChange={setSelected}
+        polygonFillColor="#2563eb"
+        polygonFillOpacity={0.22}
+        polygonStrokeColor="#1d4ed8"
+        selectedFeatureId={selected}
         style={mapStyle}
-      >
-        <GeoJsonLayer
-          featureCollection={polygonCollection}
-          onSelectedFeatureIdChange={setSelected}
-          polygonFillColor="#2563eb"
-          polygonFillOpacity={0.22}
-          polygonStrokeColor="#1d4ed8"
-          selectedFeatureId={selected}
-        />
-      </MapView>
+      />
       <aside aria-label="GeoJSON features" className="features-panel">
         <p>Select a feature on the map or in this list.</p>
         <ul className="features-list">
