@@ -21,8 +21,17 @@ bun add @moritzbrantner/timeline-editor
 
 When using Git sources instead of registry packages, follow
 [Timeline Editor's install contract](https://github.com/moritzbrantner/timeline-editor#install).
-List and trust its pinned UI and `@moenarch/editor-core` Git prerequisites
-directly alongside the timeline package so Bun builds their runtime exports.
+Trust the Timeline Editor source package in Bun. Match the UI peer to Timeline
+Editor's built UI commit. Editor Core arrives transitively with built exports.
+
+When updating the Maps checkout, check the published commits with
+`git ls-remote https://github.com/moritzbrantner/ui refs/heads/dist/ui` and
+`git ls-remote https://github.com/moritzbrantner/editor-core refs/heads/dist/editor-core`.
+Choose a Timeline Editor commit that uses those revisions, update the three
+development dependencies together and regenerate `bun.lock`. Run
+`bun scripts/verify-editor-distribution.ts` after a clean
+`bun install --frozen-lockfile --ignore-scripts` to check both resolution
+paths before staging Timeline Editor's build.
 
 For core-only server or data usage:
 
