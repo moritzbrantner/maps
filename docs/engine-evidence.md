@@ -105,11 +105,11 @@ The candidate emits ordinary User Timing measures named `runtime-profiler:js-to-
 
 `runtime-profiler-scenarios/mixed-layer-journey-browser-v1.yaml` captures the canonical
 `mixed-layer-journey-v1` through the same `browser-chromium` collector. Its Maps-owned journey,
-`scripts/profile-mixed-layer-journey.ts`, builds the existing acceptance page for production,
-serves it with the built `dist/wasm` package, and drives the public Map View. It writes a
-Maps observation (`maps.mixed-layer-journey-observation/v1`) next to the immutable bundle.
-`verify:engine-runtime-evidence` runs it as `verify:engine-mixed-layer-evidence`, under
-`mixed-layer/` in the existing artifact:
+`scripts/profile-mixed-layer-journey.ts`, serves a production build of the existing
+acceptance page with its built `dist/wasm` package and drives the public Map View. It
+appends a Maps observation (`maps.mixed-layer-journey-observation/v1`) next to the
+immutable bundle. `verify:engine-runtime-evidence` runs it as
+`verify:engine-mixed-layer-evidence`, under `mixed-layer/` in the existing artifact:
 
 ```sh
 RUNTIME_PROFILER_BIN=/path/to/runtime-profiler bun run verify:engine-mixed-layer-evidence
@@ -150,9 +150,41 @@ Limits:
 - Trace long tasks include page load and the journey's forced GCs for heap sampling.
   The in-page phase observer reports long tasks per phase separately.
 - GPU memory, WASM linear memory and total browser memory are unavailable.
-- No reference implementation or parent revision runs this journey, so `evaluation.json`
-  records comparison and Moonlight as `unavailable`. This evidence is descriptive, not a
-  Fast verdict.
+- Without `--reference`, `evaluation.json` records the outcome as `unavailable`: that
+  capture is descriptive, not a Fast verdict. The parent comparison below renders one.
+
+### Parent comparison: the #170 Fast verdict
+
+The owner chose a parent-versus-candidate Moonlight comparison as #170's Fast gate (Q1a):
+it passes on the first comparable, non-regressing run. Give the verifier a clean checkout of
+the candidate's first parent:
+
+```sh
+RUNTIME_PROFILER_BIN=/path/to/runtime-profiler \
+  MOONLIGHT_RUNTIME_PROFILE_BIN=/path/to/moonlight-runtime-profile \
+  bun run verify:engine-mixed-layer-evidence -- --reference /path/to/parent-checkout
+```
+
+The verifier builds each revision's acceptance page once, with that revision's own
+dependencies and WASM package. It installs and builds the parent's when they are missing.
+This revision's journey drives both builds, so both run one workload. It captures:
+
+- one browser trace per revision, strictly compared by `runtime-profiler compare-browser`;
+- two interleaved rounds (parent first, then candidate first) of the process scenario
+  `runtime-profiler-scenarios/mixed-layer-journey-v1.yaml`: one warmup and five measured
+  journeys per revision, each its own Chromium launch.
+
+Moonlight evaluates each round with the Maps foundation policy: at least 5 samples, complete
+candidate execution and a runtime score of at least 75. `scripts/mixed-layer-evaluation.ts`
+combines the evidence:
+
+- **Passed** needs every round passed, comparable browser evidence and the same workload
+  (scenario, phases, viewport, backend and observed picks).
+- **Failed** means any round failed.
+- **Inconclusive** covers everything else.
+
+The command exits 0 only for a pass. It writes `evaluation.json`, and with `--report` a
+Moonlight-style report.
 
 ## Heat/scalar journey evidence (#171)
 
