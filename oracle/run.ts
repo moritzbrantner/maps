@@ -8,7 +8,8 @@
  *    the same bounds (within BOUNDS_TOLERANCE_PX on screen);
  * 3. time: frame time of a scripted camera loop ≤ FRAME_TIME_MARGIN × MapLibre's (each side's
  *    fastest interleaved round of back-to-back frame batches; see FRAME_TIMING).
- *    Enforced only on a hardware GPU; advisory on software adapters (CI).
+ *    A reported target, not a blocking gate (#343): on a hardware GPU a valid ratio over it is
+ *    shown but only invalid or incomparable timing fails; software adapters (CI) are advisory.
  *
  * Images and interactions use SwiftShader (as the e2e suite does), so they are deterministic
  * and match CI. Timing runs in a second browser that asks for the local GPU.
@@ -27,9 +28,9 @@
  * not gated there. Its image limits and known gaps are each scenario's `canvas` entry: Canvas
  * antialiasing differs from the GPU's, so measured per-scenario tolerances are recorded there.
  *
- * A failing gate listed in a scenario's `knownGaps` is reported, not failed; a listed gap that
- * passes fails the run until its entry is removed. Time gaps are judged only where the time
- * gate is enforced (a hardware GPU).
+ * A failing gate listed in a scenario's `knownGaps` is reported, not failed; a listed image or
+ * interaction gap that passes fails the run until its entry is removed. Time gaps are judged
+ * only on a hardware GPU, where a stale one is reported.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -92,7 +93,7 @@ const FRAME_TIMING: FrameTiming = process.env.CI
   : { batchFrames: 64, batches: 5, orbitFrames: 180, warmupFrames: 30, warmupMs: 500 };
 /** Interleaved Maps/MapLibre rounds per scenario; each side keeps its fastest round. */
 const TIMING_ROUNDS = process.env.CI ? 1 : 2;
-/** Extra round pairs a ratio over the margin gets before the scenario fails. */
+/** Extra round pairs a ratio over the margin gets before it is reported as over target. */
 const TIMING_RETRIES = process.env.CI ? 0 : 2;
 /** Raster crossfades (300 ms in both runtimes) and label placement settle within this. */
 const SETTLE_MS = 800;
@@ -162,9 +163,9 @@ if (timing) {
 }
 const gateTiming = timing && !adapter.software;
 console.log(
-  `timing adapter: ${adapter.renderer}; frame-time gate: ${
+  `timing adapter: ${adapter.renderer}; frame-time target: ${
     gateTiming
-      ? `enforced (≤ ${FRAME_TIME_MARGIN.toFixed(2)}× MapLibre)`
+      ? `≤ ${FRAME_TIME_MARGIN.toFixed(2)}× MapLibre, reported (only invalid timing fails)`
       : timing
         ? "advisory"
         : "off"

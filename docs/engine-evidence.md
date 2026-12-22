@@ -598,11 +598,11 @@ GPU memory (#76); these figures are advisory and not a gate.
 
 ## MapLibre oracle gate
 
-`bun run oracle` ([oracle/](../oracle/run.ts), [#306](https://github.com/moritzbrantner/maps/issues/306)) renders each named scenario in `oracle/scenarios.ts` through `MapView flatRuntime="maplibre"` and `flatRuntime="maps"` with the same style, tiles, camera and data. Three gates block per scenario:
+`bun run oracle` ([oracle/](../oracle/run.ts), [#306](https://github.com/moritzbrantner/maps/issues/306)) renders each named scenario in `oracle/scenarios.ts` through `MapView flatRuntime="maplibre"` and `flatRuntime="maps"` with the same style, tiles, camera and data. It checks each scenario three ways. Image and interaction block; the frame-time target is reported:
 
 - **image:** NVIDIA FLIP of the map pixels (controls hidden) on SwiftShader, mean ≤ 0.005 and p99 ≤ 0.05, or MapLibre's own run-to-run floor rounded up when that is higher;
 - **interaction:** scripted hovers and clicks pick the same feature ids, and drag/wheel steps end in the same bounds (≤ 1 px per edge);
-- **time:** the median rAF interval of a scripted camera loop (vsync and frame-rate cap off) is ≤ 1.10× MapLibre's. It is enforced on a local hardware GPU and advisory on CI's software adapter.
+- **time:** the median rAF interval of a scripted camera loop (vsync and frame-rate cap off) should be ≤ 1.10× MapLibre's. This is a measured target, not a blocking gate, until the owner restores it ([#343](https://github.com/moritzbrantner/maps/issues/343), 2026-11-17). On a hardware GPU the report shows every real ratio: over the target, a scenario carries its `FRAME_TIME_GAP` or reads `OVER TARGET`, and neither counts as parity. Invalid or incomparable hardware timing still fails the run. CI's software adapter is advisory.
 
 Each timed round also records an advisory frame attribution (#343): per batch, the main-thread time per frame spent in page `requestAnimationFrame` callbacks plus the harness camera update, and the part of it blocked in WebGPU `getCurrentTexture`. The rest of the frame is browser work outside page script. The report shows the breakdown of each runtime's reported round. It never changes timing validity or a verdict.
 

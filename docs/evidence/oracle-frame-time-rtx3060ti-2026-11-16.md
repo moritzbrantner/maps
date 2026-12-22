@@ -73,5 +73,24 @@ Each `bun run oracle -- --only …` batch ran on an otherwise idle host. Image (
 
 - `background-only` draws nothing but a background, yet Maps takes 0.81 ms per frame: that is the WebGPU canvas presentation floor on this machine. Every gapped scenario sits at 0.70–1.01 ms, i.e. at or just above that floor. Maps' own work adds at most about 0.2 ms above it in any scenario.
 - The nine failing ungapped scenarios show the same pattern (0.81–1.01 ms). They were added or last timed on CI's software adapter, where timing is advisory, so the hardware gate had never seen them. Under the 2026-11-02 policy they are **not** waived here; the owner decides whether `FRAME_TIME_GAP` applies to them (#343).
+  They have since been approved, see below.
 - `clusters` passes with the least margin (1.08 in run 3); it may flap near the 1.10 threshold.
 - Earlier local-only failures of `bearing`, `steep-pitch-horizon(-85)` and `hillshade(-terrain)` were a stale `node_modules/maplibre-gl` (6.4.1); the oracle now refuses to run against an unpinned MapLibre.
+
+## Repeat runs and owner decision (2026-11-17)
+
+Two more full hardware runs of the nine failing scenarios, on the same machine and pinned MapLibre 6.17.0, reproduced all of them at the floor ([#343](https://github.com/moritzbrantner/maps/issues/343)). Image and pointer gates passed in both.
+
+| scenario                    | repeat 1             | repeat 2             |
+| --------------------------- | -------------------- | -------------------- |
+| background-only             | 0.803 / 0.319 (2.52) | 0.891 / 0.352 (2.53) |
+| background-only-translucent | 0.864 / 0.277 (3.12) | 0.850 / 0.281 (3.02) |
+| hillshade                   | 1.011 / 0.497 (2.03) | 0.925 / 0.491 (1.89) |
+| fill-pattern-pitch          | 0.855 / 0.447 (1.91) | 0.927 / 0.509 (1.82) |
+| symbol-z-order              | 1.025 / 0.691 (1.48) | 1.034 / 0.697 (1.48) |
+| steep-pitch                 | 0.978 / 0.770 (1.27) | 0.870 / 0.595 (1.46) |
+| steep-pitch-sky             | 0.873 / 0.650 (1.34) | 0.894 / 0.698 (1.28) |
+| steep-pitch-horizon         | 0.827 / 0.636 (1.30) | 0.816 / 0.609 (1.34) |
+| steep-pitch-horizon-85      | 0.903 / 0.661 (1.37) | 0.938 / 0.694 (1.35) |
+
+The owner approved `FRAME_TIME_GAP` for these nine as documented exceptions, not as frame-time parity. The owner also deferred the 1.10× target: valid ratios over it are reported and no longer fail the oracle, while image, interaction and invalid timing evidence still do.
