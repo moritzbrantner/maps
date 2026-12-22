@@ -1,9 +1,13 @@
 // Captures one browser journey through runtime-profiler, checks that the required evidence is
-// complete and, with `--reference <checkout>` (a clean checkout of the candidate's first
-// parent), renders its parent-versus-candidate Fast verdict (#170 Q1a, #172 Q2).
+// complete and, with `--reference`, renders its Fast verdict against one of two references:
 //
-// For the verdict, the parent and this revision are each built once and driven by this
-// revision's journey, interleaved in one process on this machine. runtime-profiler decides
+// - a parent revision (#170 Q1a, #172 Q2): `--reference <checkout>`, a clean checkout of the
+//   candidate's first parent. The parent and this revision are each built once.
+// - another implementation at this revision (#433): `--reference maplibre`, for a journey whose
+//   page mounts MapLibre as its `reference`. Both sides use this revision's one build.
+//
+// Both sides are driven by this revision's journey, interleaved in one process on this
+// machine. runtime-profiler decides
 // browser comparability; Moonlight evaluates each round with the Maps foundation policy
 // (≥ 5 samples, complete candidate execution, runtime score ≥ 75). Anything missing or
 // incomparable is inconclusive, and the command exits 0 only for `passed`, after writing the
@@ -57,9 +61,11 @@ export type JourneySpec<Sample extends JourneySample> = {
   /** A `<direction>:<label>` crossing the journey must have measured. */
   requiredCrossing: string;
   build: BuildJourneySite;
+  /** What `--reference` compares against. */
+  reference: "maplibre" | "parent";
   /** Asserts that an observation of either side is complete. */
   checkComplete(observation: Sample, role: JourneyRole): void;
-  /** Asserts the work contract of this revision; the parent is only compared, not judged. */
+  /** Asserts the work contract of this revision; the reference is only compared, not judged. */
   checkCandidate?(observation: Sample): void;
   /** The journey's interaction counts, which must match on both sides. */
   inputs(observation: Sample): unknown;
@@ -74,7 +80,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const profiler = process.env.RUNTIME_PROFILER_BIN ?? "runtime-profiler";
 const moonlight = process.env.MOONLIGHT_RUNTIME_PROFILE_BIN ?? "moonlight-runtime-profile";
 
-type Side = { root: string; revision: string };
+/** `identity` is the revision, or `maplibre-gl@<version>` for the other implementation. */
+type Side = { root: string; identity: string };
 
 /** Runs `spec` with this process's `--reference`, `--report` and `--rounds` options. */
 export function runJourneyEvidence<Sample extends JourneySample>(spec: JourneySpec<Sample>) {
@@ -96,9 +103,17 @@ export function runJourneyEvidence<Sample extends JourneySample>(spec: JourneySp
   };
 
   const dirty = git(root, ["status", "--porcelain", "--untracked-files=no"]).length > 0;
-  const candidate: Side = { root, revision: git(root, ["rev-parse", "HEAD"]) };
-  const reference = values.reference ? parentSide(path.resolve(values.reference)) : null;
-  const source = { revision: candidate.revision, dirty };
+  const revision = git(root, ["rev-parse", "HEAD"]);
+  const candidate: Side = { root, identity: revision };
+  const acrossImplementations = spec.reference === "maplibre";
+  let reference: Side | null = null;
+  if (values.reference && acrossImplementations) {
+    assert.equal(values.reference, "maplibre", `${spec.name} compares with --reference maplibre`);
+    reference = { root, identity: `maplibre-gl@${installedVersion("maplibre-gl")}` };
+  } else if (values.reference) {
+    reference = parentSide(path.resolve(values.reference));
+  }
+  const source = { revision, dirty };
   mkdirSync(output, { recursive: true });
 
   const temporary = mkdtempSync(path.join(os.tmpdir(), `maps-${spec.name}-evidence-`));
@@ -110,9 +125,13 @@ export function runJourneyEvidence<Sample extends JourneySample>(spec: JourneySp
       ["reference", reference],
     ] as const) {
       if (!side) continue;
-      if (role === "reference") prepareReference(side.root);
-      const site = path.join(temporary, role);
-      spec.build(side.root, site);
+      let site = path.join(temporary, role);
+      if (role === "reference" && acrossImplementations) {
+        site = sites.candidate!;
+      } else {
+        if (role === "reference") prepareReference(side.root);
+        spec.build(side.root, site);
+      }
       sites[role] = site;
       wasmSha256[role] = sha256(path.join(site, "wasm", "maps_wasm_bg.wasm"));
     }
@@ -121,7 +140,10 @@ export function runJourneyEvidence<Sample extends JourneySample>(spec: JourneySp
       assert.equal(observation.schemaVersion, spec.observationSchema);
       assert.equal(observation.scenarioId, canonical.id);
       assert.equal(observation.implementation, role);
-      assert.match(observation.backend ?? "", /^(wgpu|canvas2d)$/);
+      assert.match(
+        observation.backend ?? "",
+        role === "reference" && acrossImplementations ? /^webgl2$/ : /^(wgpu|canvas2d)$/,
+      );
       assert.deepEqual(Object.keys(observation.phases), canonical.runtimePhases);
       spec.checkComplete(observation, role);
       if (role === "candidate") spec.checkCandidate?.(observation);
@@ -171,7 +193,13 @@ export function runJourneyEvidence<Sample extends JourneySample>(spec: JourneySp
           { occurrences: marker.occurrences, totalDurationUs: marker.total_duration_us },
         ]),
       );
-      assert(markers[spec.requiredCrossing], `${role}: no measured ${spec.requiredCrossing} crossings`);
+      // MapLibre never crosses into the Maps engine; a page that does is not the reference.
+      const crosses = !(role === "reference" && acrossImplementations);
+      assert.equal(
+        spec.requiredCrossing in markers,
+        crosses,
+        `${role}: ${crosses ? "no measured" : "unexpected"} ${spec.requiredCrossing} crossings`,
+      );
       return {
         observation,
         trace: {
@@ -190,7 +218,7 @@ export function runJourneyEvidence<Sample extends JourneySample>(spec: JourneySp
         schemaVersion: spec.evaluationSchema,
         scenarioId: spec.scenarioId,
         outcome: "unavailable",
-        reasons: ["no parent checkout was given (--reference), so nothing was compared"],
+        reasons: ["no --reference was given, so nothing was compared"],
         source,
         candidate: { ...browserCandidate, ...detail },
       };
@@ -250,16 +278,21 @@ export function runJourneyEvidence<Sample extends JourneySample>(spec: JourneySp
         round: index + 1,
         order,
         ...evaluateRound(directory, {
-          reference: `artifact://maps/${spec.scenarioId}/${reference.revision}/round-${index + 1}`,
-          candidate: `artifact://maps/${spec.scenarioId}/${candidate.revision}/round-${index + 1}`,
+          reference: `artifact://maps/${spec.scenarioId}/${reference.identity}/round-${index + 1}`,
+          candidate: `artifact://maps/${spec.scenarioId}/${candidate.identity}/round-${index + 1}`,
         }),
         evaluation: path.relative(output, path.join(directory, "moonlight-evaluation.json")),
       });
     }
 
-    const sameWorkload =
-      sameJourneyWorkload(journeys.reference, journeys.candidate, spec.inputs) &&
-      sameJourneyWorkload([browserReference.observation], [browserCandidate.observation], spec.inputs);
+    const sameWorkload = (
+      [
+        [journeys.reference, journeys.candidate],
+        [[browserReference.observation], [browserCandidate.observation]],
+      ] as const
+    ).every(([left, right]) =>
+      sameJourneyWorkload<Sample>(left, right, spec.inputs, { acrossImplementations }),
+    );
     const { outcome, reasons } = combineJourneyOutcome({
       browserComparability: browserComparability.status,
       rounds,
@@ -278,13 +311,19 @@ export function runJourneyEvidence<Sample extends JourneySample>(spec: JourneySp
         owner: "moonlight",
         minimumScore: MINIMUM_SCORE,
         minimumSamples: MINIMUM_SAMPLES,
-        meaning: `Parent-versus-candidate regression guard on runtime-profiler's reference-relative process score (${spec.issue}). Absolute timings on this machine are advisory.`,
+        meaning: `${
+          acrossImplementations
+            ? "Viability guard against another implementation, not a claim that Maps is faster,"
+            : "Parent-versus-candidate regression guard"
+        } on runtime-profiler's reference-relative process score (${spec.issue}). Absolute timings on this machine are advisory.`,
       },
-      source: { ...source, parent: reference.revision },
+      source: acrossImplementations ? source : { ...source, parent: reference.identity },
+      reference: { kind: spec.reference, identity: reference.identity },
       workload: {
         viewport: canonical.viewport,
         phases: canonical.runtimePhases,
         backend: browserCandidate.observation.backend,
+        referenceBackend: browserReference.observation.backend,
         wasmSha256,
         sameWorkload,
       },
@@ -321,7 +360,7 @@ export function runJourneyEvidence<Sample extends JourneySample>(spec: JourneySp
         schemaVersion: 1,
         producer: "moonlight-runtime-profile",
         repository: "moritzbrantner/maps",
-        revision: dirty ? null : candidate.revision,
+        revision: dirty ? null : revision,
         source: evaluation.source,
         generatedAt: new Date().toISOString(),
         status: outcome,
@@ -407,7 +446,11 @@ function parentSide(checkout: string): Side {
     "",
     "the reference checkout must be clean",
   );
-  return { root: checkout, revision };
+  return { root: checkout, identity: revision };
+}
+
+function installedVersion(name: string): string {
+  return json(path.join(root, "node_modules", name, "package.json")).version;
 }
 
 /** The parent builds with its own dependencies and WASM package; prepare what is missing. */

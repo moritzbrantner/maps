@@ -108,6 +108,15 @@ export function fixtureSiteBuilder(
   };
 }
 
+/** The side of a comparison this process runs, from MAPS_RUNTIME_PROFILE_IMPLEMENTATION. */
+export function journeyImplementation(): "candidate" | "reference" {
+  const implementation = process.env.MAPS_RUNTIME_PROFILE_IMPLEMENTATION ?? "candidate";
+  if (implementation !== "candidate" && implementation !== "reference") {
+    throw new Error(`unknown MAPS_RUNTIME_PROFILE_IMPLEMENTATION ${implementation}`);
+  }
+  return implementation;
+}
+
 /**
  * Runs one journey over its site and appends the Maps-side observation as one JSON line to
  * MAPS_JOURNEY_OBSERVATIONS when that path is set. A failure is recorded next to it in
@@ -128,10 +137,7 @@ export async function runSiteJourney<Observation extends object>({
   const tempRoot = mkdtempSync(path.join(os.tmpdir(), "maps-journey-site-"));
   let server: Server | undefined;
   try {
-    const implementation = process.env.MAPS_RUNTIME_PROFILE_IMPLEMENTATION ?? "candidate";
-    if (implementation !== "candidate" && implementation !== "reference") {
-      throw new Error(`unknown MAPS_RUNTIME_PROFILE_IMPLEMENTATION ${implementation}`);
-    }
+    const implementation = journeyImplementation();
     let site = process.env.MAPS_JOURNEY_SITE;
     if (!site) {
       site = path.join(tempRoot, "site");

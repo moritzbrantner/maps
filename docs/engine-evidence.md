@@ -181,8 +181,8 @@ candidate execution and a runtime score of at least 75. `scripts/journey-evaluat
 combines the evidence:
 
 - **Passed** needs every round passed, comparable browser evidence and the same workload
-  (scenario, phases, viewport, backend and the journey's inputs: observed picks, or labelled
-  seeks and source replacements).
+  (scenario, phases, viewport, backend and the journey's inputs: observed picks, labelled
+  seeks and source replacements, or labelled flights and how each ended).
 - **Failed** means any round failed.
 - **Inconclusive** covers everything else.
 
@@ -191,9 +191,11 @@ Moonlight-style report.
 
 To compare another journey, wrap its `run` in `runSiteJourney`
 (`scripts/browser-journey-support.ts`), add its process scenario over
-`scripts/run-browser-journey.mjs`, and describe it as a `JourneySpec`. The reference is always
-the parent revision; comparing against another implementation, such as MapLibre, is not
-supported by this runner yet.
+`scripts/run-browser-journey.mjs`, and describe it as a `JourneySpec`. A spec's `reference` is
+the `parent` revision or `maplibre`: another implementation, mounted by the journey's own page
+at the candidate's revision. Then both sides use one build, each stays on its own backend, and
+the result is a viability guard rather than a regression guard
+([#433](#maplibre-comparison-the-433-fast-verdict)).
 
 ## Heat/scalar journey evidence (#171)
 
@@ -363,10 +365,37 @@ Limits:
   Canvas fallback. `e2e/maps-camera-transition-journey.spec.ts` checks the per-frame plan and
   render contract on SwiftShader WebGPU as well, without timing. Hardware GPU timing is not
   measured.
-- No reference implementation or parent revision runs this journey in the evidence command,
-  so `evaluation.json` records comparison and Moonlight as `unavailable`. This evidence is
-  descriptive, not a Fast verdict.
+- Without `--reference`, `evaluation.json` records the outcome as `unavailable`: that capture
+  is descriptive, not a Fast verdict.
 - GPU memory, WASM linear memory, total browser memory and GPU completion time are unavailable.
+
+### MapLibre comparison: the #433 Fast verdict
+
+The owner chose MapLibre's `flyTo` over the same fixture, evaluated by Moonlight with the
+camera viability policy, as #433's Fast gate:
+
+```sh
+RUNTIME_PROFILER_BIN=/path/to/runtime-profiler \
+  MOONLIGHT_RUNTIME_PROFILE_BIN=/path/to/moonlight-runtime-profile \
+  bun run verify:engine-camera-transition-evidence -- --reference maplibre
+```
+
+It runs like the [parent comparison](#parent-comparison-the-170-and-172-fast-verdicts), from
+one build of this revision. `verify:engine-runtime-evidence` runs it last, so the manual CI
+job renders the same verdict.
+
+- **The reference is MapLibre GL itself**, not `flatRuntime="maplibre"`. That adapter gives
+  each of the 2,000 points its own source and layer; with it, MapLibre spent its time diffing
+  layers and presented about one frame per second. The reference draws one source each for
+  the base, regions and points, with the same paint, and echoes its camera into React state.
+- **Both sides receive the same commands.** An interruption comes after 8 presented flight
+  frames or 400 ms, so a slower renderer is interrupted mid-flight too. A flight that ended
+  differently is a different workload, and the outcome is then inconclusive.
+- **Only the candidate is held to the work contract.** The reference must be complete, stay on
+  WebGL2 and never cross into the Maps engine.
+- **It is a viability guard.** Moonlight scores the journey's process wall time. MapLibre
+  renders with software WebGL in the pinned collector and Maps with Canvas 2D, so neither the
+  score nor the frame rates claim that Maps is faster on a GPU.
 
 ## Comparability
 
