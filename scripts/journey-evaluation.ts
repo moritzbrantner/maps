@@ -69,25 +69,35 @@ export function combineJourneyOutcome(input: {
 
 /**
  * The journey is the candidate's own driver for both sides, so the workload matches when
- * every sample ran the same scenario and phases at the same viewport, on the same backend,
- * and performed the same `inputs` (the journey's interaction counts). Work counters and
- * timings are what the comparison measures and may differ.
+ * every sample ran the same scenario and phases at the same viewport and performed the same
+ * `inputs` (the journey's interaction counts). Each side must stay on one backend, and two
+ * revisions must share it; another implementation (`acrossImplementations`) draws on its own.
+ * Work counters and timings are what the comparison measures and may differ.
  */
 export function sameJourneyWorkload<Sample extends JourneySample>(
   reference: readonly Sample[],
   candidate: readonly Sample[],
   inputs: (sample: Sample) => unknown,
+  { acrossImplementations = false }: { acrossImplementations?: boolean } = {},
 ): boolean {
   const shape = (sample: Sample) =>
     JSON.stringify([
       sample.scenarioId,
-      sample.backend,
       sample.viewport,
       Object.keys(sample.phases),
       inputs(sample),
     ]);
   const shapes = new Set([...reference, ...candidate].map(shape));
-  return reference.length > 0 && reference.length === candidate.length && shapes.size === 1;
+  const backends = (samples: readonly Sample[]) => new Set(samples.map((sample) => sample.backend));
+  const sameBackend = acrossImplementations
+    ? backends(reference).size === 1 && backends(candidate).size === 1
+    : backends([...reference, ...candidate]).size === 1;
+  return (
+    reference.length > 0 &&
+    reference.length === candidate.length &&
+    shapes.size === 1 &&
+    sameBackend
+  );
 }
 
 /** Null when any value is missing: a partial median would hide the gap. */

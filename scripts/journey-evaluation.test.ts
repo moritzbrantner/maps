@@ -103,6 +103,24 @@ test("the workload is the journey shape and its inputs, not its timings", () => 
     sameJourneyWorkload(reference, [pickSample("candidate", 900, { picks: 14 })], picks),
     false,
   );
+  // Another implementation draws on its own backend, but each side stays on one.
+  const maplibre = [pickSample("reference", 900, { backend: "webgl2" })];
+  const across = { acrossImplementations: true };
+  assert.equal(sameJourneyWorkload(maplibre, [pickSample("candidate", 400)], picks), false);
+  assert.equal(sameJourneyWorkload(maplibre, [pickSample("candidate", 400)], picks, across), true);
+  assert.equal(
+    sameJourneyWorkload(maplibre, [pickSample("candidate", 400, { picks: 14 })], picks, across),
+    false,
+  );
+  assert.equal(
+    sameJourneyWorkload(
+      [...maplibre, ...maplibre],
+      [pickSample("candidate", 400), pickSample("candidate", 400, { backend: "wgpu" })],
+      picks,
+      across,
+    ),
+    false,
+  );
   assert.equal(sameJourneyWorkload([], [], picks), false);
   assert.equal(sameJourneyWorkload(reference, [], picks), false);
 

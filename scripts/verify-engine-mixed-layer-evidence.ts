@@ -22,6 +22,7 @@ runJourneyEvidence<MixedLayerSample>({
   evaluationSchema: "maps.mixed-layer-journey-evaluation/v3",
   requiredCrossing: "js-to-wasm:frame-plan",
   build: buildSite,
+  reference: "parent",
   checkComplete(observation, role) {
     for (const [name, phase] of Object.entries(observation.phases)) {
       assert(
