@@ -51,6 +51,7 @@ runJourneyEvidence<TemporalSample>({
   evaluationSchema: "maps.temporal-playback-journey-evaluation/v2",
   requiredCrossing: "js-to-wasm:temporal-sample",
   build: buildSite,
+  reference: "parent",
   checkComplete,
   checkCandidate: checkWorkContract,
   inputs: (observation) =>
