@@ -697,10 +697,9 @@ the additional merge pass. These uncontrolled samples do not establish a build-t
 speedup. `-Oz` was rejected: it reduced raw WASM to 597,417 bytes but increased
 its gzip size and failed the complete compressed-package gate.
 
-Packed-consumer checks follow Timeline Editor's established Git-source install
-contract: the optional source peer's exact UI and editor-core prerequisites are
-listed and trusted directly. This handles Bun's skipped transitive Git preparation
-without adding a new Maps peer or weakening optional-peer coverage. The shared
+Packed-consumer checks trust the optional Timeline Editor source peer. UI
+comes from the matching built distribution and Editor Core stays transitive.
+This exercises the same dependency graph as an application using the editor. The shared
 npm pack parser accepts both npm 10's array and npm 12's package-keyed envelope.
 The broader representative Fast acceptance in #169 remains open.
 
