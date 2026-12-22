@@ -1,0 +1,23 @@
+schema_version: runtime-profiler/scenario/v1
+id: maps-temporal-playback-journey-v1
+target:
+  type: command
+  program: bun
+  args:
+    - ./scripts/run-browser-journey.mjs
+    - ./scripts/profile-temporal-playback-journey.ts
+  working_directory: ..
+  inherit_env:
+    - HOME
+    - MAPS_JOURNEY_OBSERVATIONS
+    - MAPS_JOURNEY_SITE
+    - MAPS_RUNTIME_PROFILE_IMPLEMENTATION
+    - PLAYWRIGHT_BROWSERS_PATH
+    - TMPDIR
+    - XDG_CACHE_HOME
+run:
+  warmup_iterations: 1
+  measurement_iterations: 5
+  timeout_seconds: 120
+collectors:
+  - process
