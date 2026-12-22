@@ -3,14 +3,22 @@
 // long-task timing, JS heap after forced GC, and distribution summaries. runtime-profiler still
 // owns Chromium launch, tracing, normalization and the immutable bundle.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type Server } from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page } from "playwright";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const viteEntry = path.join(rootDir, "node_modules", "vite", "bin", "vite.js");
 const BUILD_TIMEOUT_MS = 180_000;
 
 export type Summary = {
@@ -33,29 +41,41 @@ declare global {
   }
 }
 
-/** A production build of a fixture page (repository-relative), served with the built WASM. */
-export function buildFixtureSite(tempRoot: string, outDir: string, fixture: string) {
+/**
+ * A production build of a fixture page (repository-relative), served with the built WASM.
+ * `sourceRoot` is this checkout or another revision's (a parent comparison's reference),
+ * built with that revision's own Vite config, dependencies and `dist/wasm`.
+ */
+export function buildFixtureSite(
+  tempRoot: string,
+  outDir: string,
+  fixture: string,
+  { env = {}, sourceRoot = rootDir }: { env?: Record<string, string>; sourceRoot?: string } = {},
+) {
+  const source = path.resolve(sourceRoot);
   const config = path.join(tempRoot, "vite.journey.config.mjs");
   writeFileSync(
     config,
-    `import base from ${JSON.stringify(path.join(rootDir, "vite.config.ts"))};
+    `import base from ${JSON.stringify(path.join(source, "vite.config.ts"))};
 export default {
   ...base,
   configFile: false,
-  root: ${JSON.stringify(rootDir)},
+  root: ${JSON.stringify(source)},
   logLevel: "warn",
   build: {
     ...base.build,
     emptyOutDir: true,
-    outDir: ${JSON.stringify(outDir)},
-    rollupOptions: { input: { journey: ${JSON.stringify(path.join(rootDir, fixture))} } },
+    outDir: ${JSON.stringify(path.resolve(outDir))},
+    rollupOptions: { input: { journey: ${JSON.stringify(path.join(source, fixture))} } },
   },
 };
 `,
   );
+  const viteEntry = path.join(source, "node_modules", "vite", "bin", "vite.js");
   const result = spawnSync("bun", [viteEntry, "build", "--config", config], {
-    cwd: rootDir,
+    cwd: source,
     encoding: "utf8",
+    env: { ...process.env, ...env },
     timeout: BUILD_TIMEOUT_MS,
   });
   if (result.error || result.status !== 0) {
@@ -66,7 +86,72 @@ export default {
   // The measured package is the built dist/wasm artifact, never a stale public/ copy.
   mkdirSync(path.join(outDir, "wasm"), { recursive: true });
   for (const file of ["maps_wasm.js", "maps_wasm_bg.wasm"]) {
-    copyFileSync(path.join(rootDir, "dist", "wasm", file), path.join(outDir, "wasm", file));
+    copyFileSync(path.join(source, "dist", "wasm", file), path.join(outDir, "wasm", file));
+  }
+}
+
+/** Builds one side of a comparison into `outDir`, from this checkout or another revision's. */
+export type BuildJourneySite = (sourceRoot: string, outDir: string) => void;
+
+/** The usual `BuildJourneySite`: one fixture page of the revision being built. */
+export function fixtureSiteBuilder(
+  fixture: string,
+  env: Record<string, string> = {},
+): BuildJourneySite {
+  return (sourceRoot, outDir) => {
+    const tempRoot = mkdtempSync(path.join(os.tmpdir(), "maps-journey-build-"));
+    try {
+      buildFixtureSite(tempRoot, outDir, fixture, { env, sourceRoot });
+    } finally {
+      rmSync(tempRoot, { force: true, recursive: true });
+    }
+  };
+}
+
+/**
+ * Runs one journey over its site and appends the Maps-side observation as one JSON line to
+ * MAPS_JOURNEY_OBSERVATIONS when that path is set. A failure is recorded next to it in
+ * `<path>.error`, because runtime-profiler discards the journey's own output.
+ *
+ * MAPS_JOURNEY_SITE serves an already built site instead of building this checkout: a
+ * comparison builds each side once and drives both with one journey, so both run the same
+ * workload. MAPS_RUNTIME_PROFILE_IMPLEMENTATION names the side in the observation.
+ */
+export async function runSiteJourney<Observation extends object>({
+  build,
+  profile,
+}: {
+  build: BuildJourneySite;
+  profile: (origin: string) => Promise<Observation>;
+}) {
+  const output = process.env.MAPS_JOURNEY_OBSERVATIONS;
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), "maps-journey-site-"));
+  let server: Server | undefined;
+  try {
+    const implementation = process.env.MAPS_RUNTIME_PROFILE_IMPLEMENTATION ?? "candidate";
+    if (implementation !== "candidate" && implementation !== "reference") {
+      throw new Error(`unknown MAPS_RUNTIME_PROFILE_IMPLEMENTATION ${implementation}`);
+    }
+    let site = process.env.MAPS_JOURNEY_SITE;
+    if (!site) {
+      site = path.join(tempRoot, "site");
+      build(rootDir, site);
+    }
+    server = await serveStatic(path.resolve(site));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("static server has no port");
+    const observation = {
+      implementation,
+      ...(await profile(`http://127.0.0.1:${address.port}`)),
+    };
+    if (output) appendFileSync(output, `${JSON.stringify(observation)}\n`);
+    return observation;
+  } catch (error) {
+    if (output) writeFileSync(`${output}.error`, `${(error as Error)?.stack ?? String(error)}\n`);
+    throw error;
+  } finally {
+    await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
+    rmSync(tempRoot, { force: true, recursive: true });
   }
 }
 
@@ -75,17 +160,20 @@ const CONTENT_TYPES: Record<string, string> = {
   ".html": "text/html",
   ".js": "text/javascript",
   ".json": "application/json",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
   ".wasm": "application/wasm",
 };
 
 export function serveStatic(directory: string) {
   const server = createServer((request, response) => {
     const pathname = decodeURIComponent(new URL(request.url ?? "/", "http://local").pathname);
-    const file = path.join(directory, pathname);
+    let file = path.join(directory, pathname);
     if (!file.startsWith(directory)) {
       response.writeHead(403).end();
       return;
     }
+    if (pathname.endsWith("/")) file = path.join(file, "index.html");
     try {
       const body = readFileSync(file);
       response.writeHead(200, {
