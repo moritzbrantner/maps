@@ -673,10 +673,6 @@ const CANVAS_PITCHED_BASEMAP = canvasGap(
   "image",
   "Canvas warps a painted bitmap of each tileset basemap tile under a pitched camera",
 );
-const CANVAS_LINE_PATTERN = canvasGap(
-  "image",
-  "Canvas line patterns differ from MapLibre along the dashes, not only at antialiased edges",
-);
 /**
  * Antialiasing only (measured, rounded up by about 15%): Canvas covers a pixel by area, MapLibre
  * ramps a line's edge over one pixel, which shows along every thin diagonal of the basemap.
@@ -704,7 +700,8 @@ const canvasLanes: Record<string, CanvasLane> = {
   "hillshade-terrain": { knownGaps: [CANVAS_RELIEF] },
   labels: { knownGaps: [CANVAS_RASTER] },
   "line-dash-caps-joins": { knownGaps: [CANVAS_RASTER] },
-  "line-pattern": { knownGaps: [CANVAS_LINE_PATTERN] },
+  // The patterns are in phase; their texels are resampled along the line by Canvas's filter.
+  "line-pattern": canvasAntialiasing(0.023, 0.27),
   "line-styles": { knownGaps: [CANVAS_RASTER] },
   pitch: { knownGaps: [CANVAS_PROJECTIVE] },
   "source-location": { knownGaps: [CANVAS_RASTER] },

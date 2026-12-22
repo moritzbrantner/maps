@@ -39,15 +39,29 @@ export type CanvasMapDrawOptions = MapScreenInteractionState & {
 /** One style image as Canvas draws it (`sdf` images are left out, needing a tinted atlas). */
 export type CanvasMapPatternImage = {
   height: number;
+  /** The image with one wrapped texel around it: what a `line-pattern` repeats (#470). */
+  readonly lineSource: CanvasImageSource;
   pixelRatio: number;
   sdf: boolean;
   source: CanvasImageSource;
   width: number;
 };
 
+/** One GeoJSON tile's part of a line, from `maps_core::geographic_line_pieces` (#470). */
+export type CanvasMapLinePiece = {
+  /** The tile it draws inside: west, south, east, north. */
+  bounds: readonly [west: number, south: number, east: number, north: number];
+  /** `distance` runs along the piece in CSS px at the floored zoom, from zero. */
+  points: readonly (readonly [longitude: number, latitude: number, distance: number])[];
+};
+
 /** The style's sprite images and what patterns are placed with (#350). */
 export type CanvasMapPatterns = {
   images: (id: string) => CanvasMapPatternImage | null;
+  linePieces: (
+    coordinates: readonly (readonly [number, number])[],
+    tileZoom: number,
+  ) => readonly CanvasMapLinePiece[];
   project: MapRenderProject;
   zoom: number;
 };
@@ -555,9 +569,9 @@ function drawLine<TFeature>(
     if (patterns && image && !image.sdf) {
       drawPatternedLine(
         context,
-        scene,
+        primitive.coordinates,
         image,
-        patterns.zoom,
+        patterns,
         interactionStrokeWidth(primitive.strokeWidth, selected, hovered),
         primitive.strokeOpacity,
       );
@@ -685,62 +699,83 @@ function polygonFillPattern<TFeature>(
 
 /**
  * MapLibre's `line-pattern` on Canvas (#350): per segment, the image spans the line's width
- * and repeats along it by the screen distance at the floored zoom. Unlike the GPU paths it
- * measures on the screen and from the line's start, so under pitch and across GeoJSON tiles
- * it is an approximation, and joins between segments are not mitred.
+ * and repeats along it by the distance at the floored zoom, which restarts in every GeoJSON
+ * tile the line crosses (#470). Widths are the screen's also under pitch, and joins between
+ * segments are not mitred.
  */
-function drawPatternedLine<TFeature>(
+function drawPatternedLine(
   context: CanvasRenderingContext2D,
-  scene: CanvasLineScenePrimitive<TFeature>,
+  coordinates: readonly (readonly [number, number])[],
   image: CanvasMapPatternImage,
-  zoom: number,
+  patterns: CanvasMapPatterns,
   width: number,
   opacity: number,
 ) {
   if (width <= 0) return;
-  const pattern = context.createPattern(image.source, "repeat");
+  const pattern = context.createPattern(image.lineSource, "repeat");
   if (!pattern) return;
-  const tileToScreen = 2 ** (zoom - patternTileZoom(zoom));
-  // One image period along the line: its aspect ratio at the line's width, in screen px.
-  const period = (image.width / image.height) * width * tileToScreen;
-  // MapLibre samples one texel past the image on every side; a repeating pattern wraps there
-  // like the atlas padding (one extra row and column of the image, either side).
-  const alongScale = period / (image.width + 2);
+  // One image period along the line: its aspect ratio at the line's width, in tile px.
+  const period = (image.width / image.height) * width;
   // The image spans half a physical pixel past each edge, as the GPU strip's antialiasing does.
   const halfWidth = width / 2 + 0.5 / (context.getTransform?.().a || 1);
   const acrossScale = (2 * halfWidth) / (image.height + 2);
   const edge = width / 2;
-  context.globalAlpha = opacity;
-  context.fillStyle = pattern;
-  let distance = 0;
-  for (let index = 0; index + 1 < scene.points.length; index += 1) {
-    const start = scene.points[index]!;
-    const end = scene.points[index + 1]!;
-    const length = Math.hypot(end.x - start.x, end.y - start.y);
-    if (length === 0) continue;
-    const along = { x: (end.x - start.x) / length, y: (end.y - start.y) / length };
-    // The image's top row is on the line's right-hand side (MapLibre's `v_normal.y` of -1).
-    const across = { x: -along.y, y: along.x };
-    const phase = distance % period;
-    pattern.setTransform(
-      new DOMMatrix([
-        along.x * alongScale,
-        along.y * alongScale,
-        -across.x * acrossScale,
-        -across.y * acrossScale,
-        start.x + along.x * (alongScale - phase) + across.x * (halfWidth - acrossScale),
-        start.y + along.y * (alongScale - phase) + across.y * (halfWidth - acrossScale),
-      ]),
+  for (const piece of patterns.linePieces(coordinates, patternTileZoom(patterns.zoom))) {
+    const [west, south, east, north] = piece.bounds;
+    const tile = [
+      [west, north],
+      [east, north],
+      [east, south],
+      [west, south],
+    ].map((corner) => projectPoint(patterns.project, corner as [number, number]));
+    const points = piece.points.map(([longitude, latitude]) =>
+      projectPoint(patterns.project, [longitude, latitude]),
     );
-    context.beginPath();
-    // The strip fades over its outer pixel; a box-filtered edge at the half width matches.
-    context.moveTo(start.x + across.x * edge, start.y + across.y * edge);
-    context.lineTo(end.x + across.x * edge, end.y + across.y * edge);
-    context.lineTo(end.x - across.x * edge, end.y - across.y * edge);
-    context.lineTo(start.x - across.x * edge, start.y - across.y * edge);
-    context.closePath();
-    context.fill();
-    distance += length;
+    context.save();
+    // Each tile draws its own copy of the buffered line, inside the tile.
+    if (tile.every((corner) => corner !== null)) {
+      traceLine(context, tile as MapScreenPoint[], true);
+      context.clip();
+    }
+    context.globalAlpha = opacity;
+    context.fillStyle = pattern;
+    for (let index = 0; index + 1 < points.length; index += 1) {
+      const start = points[index];
+      const end = points[index + 1];
+      if (!start || !end) continue;
+      const distance = piece.points[index]![2];
+      const length = Math.hypot(end.x - start.x, end.y - start.y);
+      const tileLength = piece.points[index + 1]![2] - distance;
+      if (length === 0 || tileLength <= 0) continue;
+      // Screen px per tile px along this segment: the zoom fraction, and foreshortening.
+      const tileToScreen = length / tileLength;
+      // MapLibre samples one texel past the image on every side, and the whole padded image is
+      // one period (`maps_core::symbol::LinePattern`).
+      const alongScale = (period * tileToScreen) / (image.width + 2);
+      const along = { x: (end.x - start.x) / length, y: (end.y - start.y) / length };
+      // The image's top row is on the line's right-hand side (MapLibre's `v_normal.y` of -1).
+      const across = { x: -along.y, y: along.x };
+      const phase = (distance % period) * tileToScreen;
+      pattern.setTransform(
+        new DOMMatrix([
+          along.x * alongScale,
+          along.y * alongScale,
+          -across.x * acrossScale,
+          -across.y * acrossScale,
+          start.x - along.x * phase + across.x * halfWidth,
+          start.y - along.y * phase + across.y * halfWidth,
+        ]),
+      );
+      context.beginPath();
+      // The strip fades over its outer pixel; a box-filtered edge at the half width matches.
+      context.moveTo(start.x + across.x * edge, start.y + across.y * edge);
+      context.lineTo(end.x + across.x * edge, end.y + across.y * edge);
+      context.lineTo(end.x - across.x * edge, end.y - across.y * edge);
+      context.lineTo(start.x - across.x * edge, start.y - across.y * edge);
+      context.closePath();
+      context.fill();
+    }
+    context.restore();
   }
   context.globalAlpha = 1;
 }

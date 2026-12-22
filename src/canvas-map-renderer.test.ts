@@ -5,7 +5,7 @@ import {
   createCanvasMapSceneProjector,
   drawCanvasMapPrimitive,
   hitTestCanvasMapScene,
-  type CanvasMapDrawOptions,
+  type CanvasMapPatterns,
   type CanvasMapPatternImage,
 } from "./canvas-map-renderer";
 import type {
@@ -160,8 +160,11 @@ function recordingContext() {
     fillStyle: "" as unknown,
     getTransform: () => ({ a: 1 }),
     globalAlpha: 1,
+    clip: vi.fn(),
     lineTo: vi.fn(),
     moveTo: vi.fn(),
+    restore: vi.fn(),
+    save: vi.fn(),
     setLineDash: vi.fn(),
     stroke: vi.fn(),
   };
@@ -188,6 +191,7 @@ class TestDomMatrix {
 describe("Canvas patterns (#350)", () => {
   const hatch: CanvasMapPatternImage = {
     height: 16,
+    lineSource: { padded: true } as unknown as CanvasImageSource,
     pixelRatio: 2,
     sdf: false,
     source: {} as CanvasImageSource,
@@ -204,11 +208,12 @@ describe("Canvas patterns (#350)", () => {
   };
   const draw = (
     primitive: MapRenderLine | MapRenderPolygon,
-    patterns: CanvasMapDrawOptions["patterns"],
+    options: Omit<CanvasMapPatterns, "linePieces"> & Partial<CanvasMapPatterns>,
   ) => {
     vi.stubGlobal("DOMMatrix", TestDomMatrix);
+    const patterns: CanvasMapPatterns = { linePieces: () => [], ...options };
     const recorded = recordingContext();
-    const scene = createCanvasMapScene({ kind: "vector", primitives: [primitive] }, patterns!.project, {
+    const scene = createCanvasMapScene({ kind: "vector", primitives: [primitive] }, patterns.project, {
       height: 480,
       width: 640,
     });
@@ -283,29 +288,53 @@ describe("Canvas patterns (#350)", () => {
     expect(lineRecord.context.stroke).not.toHaveBeenCalled();
   });
 
-  it("draws a line pattern per segment, the image spanning its width", () => {
-    const project = projector(4);
-    const { fills, patterns } = draw(
+  it("draws a line pattern per tile piece and segment, the image spanning its width", () => {
+    // Half a zoom past the floored one: 2^0.5 screen px per tile px.
+    const project = projector(4.5);
+    const px = (degrees: number) => (degrees / 360) * 512 * 2 ** 4;
+    const linePieces = vi.fn(() => [
       {
-        ...line("track", [
-          [0, 0],
-          [2, 0],
-          [2, 2],
-        ]),
-        linePattern: "track",
-        strokeOpacity: 0.5,
-        strokeWidth: 8,
+        bounds: [0, -20, 22.5, 0] as const,
+        points: [
+          [0, 0, 0],
+          [2, 0, px(2)],
+          [22, 0, px(22)],
+        ] as const,
       },
-      { images: () => ({ ...hatch, height: 8, pixelRatio: 1, width: 16 }), project, zoom: 4 },
+      { bounds: [22.5, -20, 45, 0] as const, points: [[20, 0, 0] as const, [25, 0, px(5)] as const] },
+    ]);
+    const coordinates: [number, number][] = [
+      [0, 0],
+      [25, 0],
+    ];
+    const { context, fills, patterns } = draw(
+      { ...line("track", coordinates), linePattern: "track", strokeOpacity: 0.5, strokeWidth: 8 },
+      {
+        images: () => ({ ...hatch, height: 8, pixelRatio: 1, width: 16 }),
+        linePieces,
+        project,
+        zoom: 4.5,
+      },
     );
-    expect(fills).toHaveLength(2);
+    expect(linePieces).toHaveBeenCalledWith(coordinates, 4);
+    expect(context.clip).toHaveBeenCalledTimes(2);
+    expect(fills).toHaveLength(3);
     expect(fills[0]!.alpha).toBe(0.5);
-    // The pattern is reused per segment, its transform along the east-bound one first.
-    const [a, b, c, d] = patterns[0]!.history[0] as [number, number, number, number];
-    expect(b).toBeCloseTo(0, 6);
-    expect(c).toBeCloseTo(0, 6);
-    expect(a).toBeCloseTo(16 / (16 + 2), 6); // one period per (16 + 2) sheet px at width 8
-    expect(d).toBeCloseTo(-9 / (8 + 2), 6); // the strip's outset spread over the padded image
+    expect(patterns[0]!.source).toBe(hatch.lineSource);
+    const history = patterns[0]!.history as [number, number, number, number, number, number][];
+    const texel = (16 * 2 ** 0.5) / (16 + 2); // one period per (16 + 2) sheet px at width 8
+    for (const [a, b, c, d] of history) {
+      expect(a).toBeCloseTo(texel, 6);
+      expect(b).toBeCloseTo(0, 6);
+      expect(c).toBeCloseTo(0, 6);
+      expect(d).toBeCloseTo(-9 / (8 + 2), 6); // the strip's outset spread over the padded image
+    }
+    // The pattern starts at the start of each piece, whatever the line measured before it.
+    const phase = (index: number, longitude: number, distance: number) =>
+      project([longitude, 0]).x - (distance % 16) * 2 ** 0.5 - history[index]![4];
+    expect(phase(0, 0, 0)).toBeCloseTo(0, 6);
+    expect(phase(1, 2, px(2))).toBeCloseTo(0, 6);
+    expect(phase(2, 20, 0)).toBeCloseTo(0, 6);
   });
 
   it("keeps the visible part of a line whose vertices lie behind the camera", () => {

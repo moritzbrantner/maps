@@ -18,9 +18,10 @@ import { drawShortbreadTile, paintShortbreadTile } from "./shortbread-tile-paint
 import type { ShortbreadTilePixels } from "./shortbread-tile-pixels";
 import { createMapsPointerGesture } from "./canvas-flat-gesture";
 import { drawCanvasSky, premultipliedCssColor } from "./canvas-sky";
+import type { CanvasMapLinePiece } from "./canvas-map-renderer";
 import {
   createCanvasSpriteImages,
-  type CanvasMapPatternImages,
+  type CanvasMapPatternSource,
   type CanvasSpriteSheet,
 } from "./canvas-sprite-images";
 import { createMapsScrollZoom } from "./maps-scroll-zoom";
@@ -244,8 +245,8 @@ export type MapsCanvasFlatRuntimeController = {
   ): boolean;
   /** Whether retained points are drawn by the live renderer; camera frames then need no layer work. */
   isRetainedApplicationPointsActive(): boolean;
-  /** The style sprite's images for Canvas patterns (#350), `null` until decoded. */
-  getCanvasPatternImages(): CanvasMapPatternImages | null;
+  /** What Canvas patterns are drawn from (#350), `null` until the sprite is decoded. */
+  getCanvasPatternSource(): CanvasMapPatternSource | null;
   setViewState(viewState: MapViewState, reason?: MapViewStateChangeReason): void;
   /** Called when the base renderer changes, e.g. WebGPU device loss falls back to Canvas. */
   subscribeBaseRenderer(listener: (renderer: MapsBaseRenderer) => void): () => void;
@@ -899,8 +900,8 @@ export function createMapsBrowserRuntime(
         if (cancelled) return false;
         return frameSynchronizer.setRetainedApplicationPoints(frame, interaction, viewport);
       },
-      getCanvasPatternImages() {
-        return cancelled ? null : frameSynchronizer.canvasPatternImages();
+      getCanvasPatternSource() {
+        return cancelled ? null : frameSynchronizer.canvasPatternSource();
       },
       isRetainedApplicationPointsActive() {
         return !cancelled && frameSynchronizer.retainedApplicationPointsActive();
@@ -1592,14 +1593,17 @@ function createFrameSynchronizer({
   // atlas and the Canvas fallback's patterns. Like MapLibre, a failed sprite leaves the
   // patterns out instead of failing tiles.
   const spriteSheets = new Map<string, Promise<CanvasSpriteSheet | null>>();
-  const canvasSpriteImages = new Map<string, CanvasMapPatternImages>();
+  const canvasPatternSources = new Map<string, CanvasMapPatternSource>();
   function loadSpriteSheet(url: string) {
     let request = spriteSheets.get(url);
     if (!request) {
       request = fetchMapsSprite(url).then(
         (sheet) => {
           if (disposed) return null;
-          canvasSpriteImages.set(url, createCanvasSpriteImages(sheet));
+          canvasPatternSources.set(url, {
+            images: createCanvasSpriteImages(sheet),
+            linePieces: patternLinePieces,
+          });
           // Canvas layers drawn before the sprite arrived left their patterns out.
           onCameraFrame();
           return sheet;
@@ -1640,10 +1644,22 @@ function createFrameSynchronizer({
     return request;
   }
 
-  /** The style sprite's images for Canvas patterns, once decoded (#350). */
-  function canvasPatternImages() {
+  /** What Canvas patterns are drawn from, once the style's sprite is decoded (#350). */
+  function canvasPatternSource() {
     const url = sprite();
-    return (url ? canvasSpriteImages.get(url) : undefined) ?? null;
+    return (url ? canvasPatternSources.get(url) : undefined) ?? null;
+  }
+  /** Pieces depend on the line and the floored zoom only, so camera frames reuse them. */
+  const linePieces = new WeakMap<object, { pieces: CanvasMapLinePiece[]; tileZoom: number }>();
+  function patternLinePieces(
+    coordinates: readonly (readonly [number, number])[],
+    tileZoom: number,
+  ) {
+    const known = linePieces.get(coordinates);
+    if (known?.tileZoom === tileZoom) return known.pieces;
+    const pieces = runtime.linePieces?.(coordinates, tileZoom) ?? [];
+    linePieces.set(coordinates, { pieces, tileZoom });
+    return pieces;
   }
 
   // Relief tiles (#324): the renderer plans which raster-dem (and, under terrain, raster)
@@ -2666,7 +2682,7 @@ function createFrameSynchronizer({
     requestRender,
     setApplicationFrame,
     setRetainedApplicationPoints,
-    canvasPatternImages,
+    canvasPatternSource,
     retainedApplicationPointsActive: () =>
       retainedPoints !== null &&
       retainedPoints.renderer === renderer() &&
