@@ -4,12 +4,14 @@
 // Maps arranges a production build of the camera transition fixture and owns the user
 // journey, the flight observations (presented frames, stalls, interruptions) and the Map View
 // runtime counters (`e2e/helpers/mixed-layer-work.ts`); runtime-profiler owns Chromium launch,
-// tracing, normalization and the immutable bundle. The journey writes its Maps-side
-// observation to MAPS_CAMERA_TRANSITION_OBSERVATION when that path is set.
+// tracing, normalization and the immutable bundle. The journey records its Maps-side
+// observation through `runSiteJourney`.
+//
+// MAPS_RUNTIME_PROFILE_IMPLEMENTATION=reference flies the same journey on MapLibre: the page
+// tells the journey who draws and whether a flight is in progress, so every input is the same.
+// The Maps work counters stay at zero there.
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import type { Server } from "node:http";
-import os from "node:os";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "playwright";
@@ -22,12 +24,13 @@ import {
   type MixedLayerWork,
 } from "../e2e/helpers/mixed-layer-work.ts";
 import {
-  buildFixtureSite,
   createHeapSampler,
+  fixtureSiteBuilder,
   installJourneyTiming,
+  journeyImplementation,
   readJourneyTiming,
   resetJourneyTiming,
-  serveStatic,
+  runSiteJourney,
   summarize,
   summarizeLongTasks,
   type HeapSample,
@@ -43,8 +46,13 @@ const FIXTURE = "e2e/fixtures/camera-transition-journey.html";
 const MAP_LABEL = "Camera transition journey";
 const STAGE_TIMEOUT_MS = 30_000;
 const IDLE_FRAMES = 60;
-/** Flight frames presented before an interruption or a successive command. */
+/**
+ * Flight frames presented before an interruption or a successive command, or the first frame
+ * after INTERRUPT_AFTER_MS: a user interrupts in time, so a slow renderer is interrupted
+ * mid-flight too instead of finishing the flight first.
+ */
 const INTERRUPT_AFTER_FRAMES = 8;
+const INTERRUPT_AFTER_MS = 400;
 const JUMPS = 10;
 const TEARDOWN_CYCLES = 3;
 
@@ -112,8 +120,10 @@ declare global {
   interface Window {
     cameraJourneyFlightWork?: FlightWork;
     cameraJourney: {
+      backend(): string | null;
       commandTime: number;
       controller: unknown;
+      flying(): boolean;
       fly(view: CameraJourneyView, options?: FlyOptions): void;
       pointerDownTraceLength: number | null;
       setMounted(mounted: boolean): number;
@@ -125,41 +135,28 @@ declare global {
   }
 }
 
-export async function run({ page }: { page: Page }) {
-  const tempRoot = mkdtempSync(path.join(os.tmpdir(), "maps-camera-transition-profile-"));
-  let server: Server | undefined;
-  try {
-    const outDir = path.join(tempRoot, "site");
-    buildFixtureSite(tempRoot, outDir, FIXTURE);
-    server = await serveStatic(outDir);
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("static server has no port");
-    const observation = await profileCameraTransitionJourney(
-      page,
-      `http://127.0.0.1:${address.port}`,
-    );
-    const output = process.env.MAPS_CAMERA_TRANSITION_OBSERVATION;
-    if (output) writeFileSync(output, `${JSON.stringify(observation, null, 2)}\n`);
-  } finally {
-    await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
-    rmSync(tempRoot, { force: true, recursive: true });
-  }
+export const buildSite = fixtureSiteBuilder(FIXTURE);
+
+export function run({ page }: { page: Page }) {
+  return runSiteJourney({
+    build: buildSite,
+    profile: (origin) => profileCameraTransitionJourney(page, origin),
+  });
 }
 
-/** The journey over an already served fixture origin (also used by the browser spec). */
-export async function profileCameraTransitionJourney(page: Page, origin: string) {
+async function profileCameraTransitionJourney(page: Page, origin: string) {
   const heap = await createHeapSampler(page);
   await page.addInitScript(installJourneyTiming);
-  await page.goto(`${origin}/${FIXTURE}`, { timeout: STAGE_TIMEOUT_MS });
+  await page.goto(`${origin}/${FIXTURE}?implementation=${journeyImplementation()}`, {
+    timeout: STAGE_TIMEOUT_MS,
+  });
   const map = page.getByLabel(MAP_LABEL);
   await ready(page);
   const load = await page.evaluate(() => ({
     longTasks: window.mapsJourneyTiming!.longTasks.map((task) => task.duration),
     presentedMs: performance.now(),
   }));
-  const backend = await map
-    .locator('canvas[data-flat-runtime="maps"]')
-    .getAttribute("data-map-base-renderer");
+  const backend = await page.evaluate(() => window.cameraJourney.backend());
   await installMixedLayerWork(page, { measure: true });
   await settleFrames(page, 10);
   const memory: HeapSample[] = [await heap("ready")];
@@ -293,10 +290,7 @@ export async function profileCameraTransitionJourney(page: Page, origin: string)
     scenarioId: scenario.id,
     backend,
     // A device loss would move the Map View to the Canvas fallback mid-journey.
-    backendAtEnd: await page
-      .getByLabel(MAP_LABEL)
-      .locator('canvas[data-flat-runtime="maps"]')
-      .getAttribute("data-map-base-renderer"),
+    backendAtEnd: await page.evaluate(() => window.cameraJourney.backend()),
     viewport: page.viewportSize(),
     load: {
       longTasks: summarizeLongTasks(load.longTasks),
@@ -318,7 +312,6 @@ export async function profileCameraTransitionJourney(page: Page, origin: string)
       ],
     },
     unavailable: [
-      "reference/parent comparison: no reference implementation or parent revision runs this journey",
       "GPU completion time (frame intervals are requestAnimationFrame intervals)",
     ],
   };
@@ -327,16 +320,8 @@ export async function profileCameraTransitionJourney(page: Page, origin: string)
 /** The Map View presented its layers. */
 function ready(page: Page) {
   return page.waitForFunction(
-    () => {
-      const element = document.querySelector('[aria-label="Camera transition journey"]');
-      const base = element?.querySelector('canvas[data-flat-runtime="maps"]');
-      return (
-        element?.getAttribute("data-map-ready") === "true" &&
-        window.cameraJourney.controller != null &&
-        (base?.getAttribute("data-map-base-renderer") === "wgpu" ||
-          base?.getAttribute("data-map-base-renderer") === "canvas2d")
-      );
-    },
+    // The reference page loads MapLibre before it defines its handle.
+    () => typeof window.cameraJourney?.backend() === "string",
     undefined,
     { polling: "raf", timeout: STAGE_TIMEOUT_MS },
   );
@@ -382,13 +367,7 @@ async function flight(
         const now = read();
         work.framePlans = now.plans - before.plans;
         work.renders = now.renders - before.renders;
-        const flying =
-          document
-            .querySelector(
-              '[aria-label="Camera transition journey"] canvas[data-flat-runtime="maps"]',
-            )
-            ?.getAttribute("data-map-camera-transition") === "fly-to";
-        if (flying) requestAnimationFrame(tick);
+        if (window.cameraJourney.flying()) requestAnimationFrame(tick);
         else work.done = true;
       };
       window.cameraJourney.fly(target, options);
@@ -401,28 +380,27 @@ async function flight(
   let ending: FlightObservation["ending"] = "completed";
   let framesAtEnd: number | null = null;
   if (end && animated) {
-    // A software GPU can present fewer frames than that over the whole flight.
     const reached = await page.waitForFunction(
-      ({ first, frames }) =>
-        window.cameraJourney.trace.slice(first).filter((entry) => entry.reason === "fly-to")
-          .length >= frames ||
-        document
-          .querySelector(
-            '[aria-label="Camera transition journey"] canvas[data-flat-runtime="maps"]',
-          )
-          ?.getAttribute("data-map-camera-transition") !== "fly-to",
-      { first: start.first, frames: end === "resize" ? 3 : INTERRUPT_AFTER_FRAMES },
+      ({ after, commandTime, first, frames }) => {
+        const presented = window.cameraJourney.trace
+          .slice(first)
+          .filter((entry) => entry.reason === "fly-to");
+        return (
+          presented.length >= frames ||
+          (presented.at(-1)?.frameTime ?? 0) - commandTime >= after ||
+          !window.cameraJourney.flying()
+        );
+      },
+      {
+        after: INTERRUPT_AFTER_MS,
+        commandTime: start.commandTime,
+        first: start.first,
+        frames: end === "resize" ? 3 : INTERRUPT_AFTER_FRAMES,
+      },
       { polling: "raf", timeout: STAGE_TIMEOUT_MS },
     );
     await reached.dispose();
-    const flying = await page.evaluate(
-      () =>
-        document
-          .querySelector(
-            '[aria-label="Camera transition journey"] canvas[data-flat-runtime="maps"]',
-          )
-          ?.getAttribute("data-map-camera-transition") === "fly-to",
-    );
+    const flying = await page.evaluate(() => window.cameraJourney.flying());
     if (!flying) {
       if (end === "unmount") await page.evaluate(() => window.cameraJourney.setMounted(false));
       return observe(page, label, target, start, "completed", null);
@@ -452,16 +430,10 @@ async function flight(
     });
     await settleFrames(page, 4);
   } else if (ending === "completed") {
-    await page.waitForFunction(
-      () =>
-        document
-          .querySelector(
-            '[aria-label="Camera transition journey"] canvas[data-flat-runtime="maps"]',
-          )
-          ?.getAttribute("data-map-camera-transition") !== "fly-to",
-      undefined,
-      { polling: "raf", timeout: STAGE_TIMEOUT_MS },
-    );
+    await page.waitForFunction(() => !window.cameraJourney.flying(), undefined, {
+      polling: "raf",
+      timeout: STAGE_TIMEOUT_MS,
+    });
   } else {
     await settleFrames(page, 20);
   }

@@ -84,7 +84,7 @@ This is a planning snapshot, not a substitute for issue/PR evidence. Update a ro
 | Capability | Developed | Correct | Fast | Current direction |
 | --- | --- | --- | --- | --- |
 | Geographic camera, project/unproject, fit/interaction | Yes | Yes | In progress | Keep Rust authoritative; profile the full camera presentation path, not camera math in isolation. |
-| Animated camera transitions (`flyTo`) | Yes (#433: `?acceptance=maps-runtime-flyto` flies center/zoom/bearing on `flatRuntime="maps"` with an `animate: false` opt-out) | Yes (#433: Rust trajectory reproduces recorded MapLibre 6.4.1 flights; host and Rust/WASM browser coverage, see [below](#animated-flyto-433)) | In progress, no verdict (#433: `camera-transition-journey-v1` measured; the journey found and fixed up to ~9 base plans and renders per animation frame, so flights now plan and render once per frame on Canvas and SwiftShader WebGPU; see [below](#animated-flyto-fast-evidence-433). No reference comparison, no hardware GPU timing) | Rust owns the trajectory, constraints and cancellation; the browser host schedules one frame per animation frame. Timeline-keyframed camera sampling (#432) should reuse `CameraFlight`/`CameraPose`. |
+| Animated camera transitions (`flyTo`) | Yes (#433: `?acceptance=maps-runtime-flyto` flies center/zoom/bearing on `flatRuntime="maps"` with an `animate: false` opt-out) | Yes (#433: Rust trajectory reproduces recorded MapLibre 6.4.1 flights; host and Rust/WASM browser coverage, see [below](#animated-flyto-433)) | Yes on the Canvas fallback (#433: `camera-transition-journey-v1` passed the Moonlight comparison with MapLibre's `flyTo`; the journey found and fixed up to ~9 base plans and renders per animation frame, so flights now plan and render once per frame on Canvas and SwiftShader WebGPU; see [below](#animated-flyto-fast-evidence-433). No hardware GPU timing, #343) | Rust owns the trajectory, constraints and cancellation; the browser host schedules one frame per animation frame. Timeline-keyframed camera sampling (#432) should reuse `CameraFlight`/`CameraPose`. |
 | Raster tile/source lifecycle and first-party base map | Yes | Yes | In progress | Retain GPU resources, prove churn/overzoom/world-copy/memory behavior, then retire superseded paths. |
 | Points and clusters | Yes | Yes | In progress | Circle instancing landed in #153; finish packed/retained application transport under #154/#60 with representative density evidence. Labeled points are GPU-retained like the others; camera frames project only the labeled points, for the Canvas label pass (#204). Deterministic work contracts (#189, `performance:work`) hold camera pan/zoom/bearing/pitch at 1k/10k/100k points to zero point encoding and upload, and in-place updates to work linear in the changed points only. Cluster layers still use the projected path. |
 | Lines and flows | Yes | Yes (#195: retained WebGPU lines and flows match the Canvas oracle) | In progress | Lines, flow direction markers and flow endpoints are GPU-retained in shape groups (#195). Frames with labeled points stay retained too (#204), and the MapLibre/Leaflet comparison is #197. |
@@ -114,7 +114,7 @@ How to read it:
 | Public workflow / API | Intended runtime | Today on `flatRuntime="maps"` | Outstanding gap | Owner | D / C / F |
 | --- | --- | --- | --- | --- | --- |
 | `MapView` camera: controlled/uncontrolled view state, `fitToData`, `maxBounds`, pan/zoom/rotate/pitch, `onMapControllerReady` | Maps | Supported; Rust owns the camera | Fast verdict | #170 | Yes / Yes / In progress |
-| `MapSurfaceController.flyTo` (animated camera) | Maps | Supported, with `animate: false` | Fast verdict, hardware run | #433 | Yes / Yes / In progress, no verdict |
+| `MapSurfaceController.flyTo` (animated camera) | Maps | Supported, with `animate: false` | Hardware run | #433, #343 | Yes / Yes / Yes on the Canvas fallback |
 | Raster `mapStyle` basemap (`RasterMapStyle`, `defaultRasterMapStyle`) | Maps | Supported for explicit raster tile styles; a style URL fails closed | MapLibre style-URL documents are not first-party | #79 | Yes / Yes / In progress |
 | Versioned `tileset`, `tilesetStyle`, `tilesetLayers`, `tilePersistence`, `tileLimits` | Maps only | Supported; MapLibre `circle`/`symbol` layers only, other style layer types fail closed | Style-spec layer families, icons, line placement | #79, #80, #346 | Partial / Partial / Not yet |
 | `mapDisplay="globe"` | MapLibre (Globe Map) | Fails closed: the Maps runtime is flat-only | Globe is not part of Flat Map parity | #81 | — |
@@ -616,12 +616,37 @@ each `animate: false` jump presented one frame. JS heap after GC was 5.7 MB read
 after the journey and 5.2 MB after each of three mid-flight unmounts (growth under 0.1 MB
 across them).
 
-**Not a Fast verdict.** The parent comparison is descriptive: Moonlight has no policy for this
-journey and no MapLibre reference runs it, so `evaluation.json` records comparison and
-Moonlight as unavailable. Hardware GPU timing, GPU and WASM memory are unavailable on this
-host (llvmpipe/SwiftShader only). Closing the Fast gate needs an owner-approved comparison
-policy for this journey (for example, MapLibre's `flyTo` over the same fixture, as the
-#270 Atlas journey does) and a hardware-GPU capture.
+**Fast verdict: passed** on the owner's gate for #433 (2026-11-15): MapLibre's `flyTo` over the
+same fixture, evaluated by Moonlight with the camera viability policy. See
+[the comparison contract](engine-evidence.md#maplibre-comparison-the-433-fast-verdict).
+
+- **Revision.** `eb69f798f3f98753170abb904dbfab3a379cc22d` against `maplibre-gl@6.21.0`. WASM
+  SHA-256 `c6ebdcbeef3b0a6170e8551585d1e112415b9b359c9748c18426851bb1438288`.
+- **Environment.** Playwright 1.64.1, Node 24.16.0, the pinned runtime-profiler `fd26af0` and
+  Moonlight `b580327`, on Linux x64 with other builds running. Maps drew on the Canvas
+  fallback and MapLibre on software WebGL2.
+- **Outcome.** Browser evidence was `comparable` and the workload matched: every flight ended
+  the same way on both sides. Round 1 (MapLibre first) scored 99 and round 2 (Maps first)
+  scored 100, against a minimum of 75 with 5 samples each. Maps kept its work contract in
+  every journey.
+- **Flights (median of 10 measured journeys, MapLibre → Maps).** Flights from the same start
+  take the same time, which independently checks the ported trajectory:
+
+  | Flight | Duration | Presented frames | Longest gap |
+  | --- | ---: | ---: | ---: |
+  | Paris → Berlin | 2362 → 2368 ms | 73 → 123 | 67 → 50 ms |
+  | Berlin → Paris | 2373 → 2372 ms | 51 → 120 | 100 → 50 ms |
+  | Fiji → Samoa (1.2 s) | 1208 → 1214 ms | 43 → 73 | 67 → 17 ms |
+  | Samoa → Paris | 4305 → 4285 ms | 132 → 250 | 100 → 33 ms |
+  | Berlin, resized mid-flight | 2367 → 2363 ms | 69 → 133 | 100 → 50 ms |
+
+  Flights resumed after an interruption are shorter on Maps, because a faster renderer
+  reaches the 8-frame interruption earlier and has less distance to return. Whole-process
+  journeys took 32.9–43.9 s on MapLibre and 23.4–27.0 s on Maps.
+- **Limits.** This is a viability guard. Software WebGL against Canvas 2D says nothing about
+  which is faster on a GPU; hardware timing stays with #343. GPU and WASM memory are
+  unavailable. Screenshot and picking evidence while camera and features move together
+  belongs to #432.
 
 ### Heat/scalar alignment evidence (#171 phase 3)
 

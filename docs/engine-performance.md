@@ -634,8 +634,9 @@ plans and GPU frames, Berlin → Paris 65 / 65 / 64, Samoa → Paris 67 / 67 / 6
 50–100 ms. An earlier attempt to run the parent there did not complete the journey (one stage
 exceeded its 30 s wait).
 
-**Not a Fast verdict.** No MapLibre reference or Moonlight policy covers this journey; GPU
-completion time, GPU and WASM memory are unavailable.
+These captures are descriptive; the Fast verdict is the later
+[MapLibre comparison](feature-completion.md#animated-flyto-fast-evidence-433). GPU completion
+time, GPU and WASM memory are unavailable.
 
 ## Evidence tooling repair — September 30
 
