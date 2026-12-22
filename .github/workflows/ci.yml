@@ -175,7 +175,7 @@ jobs:
     uses: moritzbrantner/reusable-workflows/.github/workflows/build-artifact.yml@544af51c921b09b4452b7346347ec9effa58f179
     with:
       source_sha: ${{ github.event.pull_request.head.sha || github.sha }}
-      artifact_key: ${{ github.event_name == 'workflow_dispatch' && 'maps-browser-package-v2' || 'maps-browser-runtime-v1' }}
+      artifact_key: ${{ github.event_name == 'workflow_dispatch' && 'maps-browser-package-v3' || 'maps-browser-runtime-v2' }}
       rust_toolchain: stable
       rust_targets: wasm32-unknown-unknown
       bun_version: latest
@@ -192,12 +192,10 @@ jobs:
         else
           bun run build:wasm
         fi
-        # Build the locked Git dependencies once, not in every browser consumer.
+        # Only Timeline Editor still builds from source for browser consumers.
         rm -rf ci-browser-dependencies
         mkdir -p ci-browser-dependencies
-        cp -R node_modules/@moritzbrantner/ui/dist ci-browser-dependencies/ui
         cp -R node_modules/@moritzbrantner/timeline-editor/dist ci-browser-dependencies/timeline-editor
-        cp -R node_modules/@moenarch/editor-core/dist ci-browser-dependencies/editor-core
       artifact_paths: |
         public/wasm
         ci-browser-dependencies
@@ -319,10 +317,9 @@ jobs:
         rm -rf public/wasm
         mkdir -p public
         cp -R .artifacts/maps-browser-package/public/wasm public/wasm
-        rm -rf node_modules/@moritzbrantner/ui/dist node_modules/@moritzbrantner/timeline-editor/dist node_modules/@moenarch/editor-core/dist
-        cp -R .artifacts/maps-browser-package/ci-browser-dependencies/ui node_modules/@moritzbrantner/ui/dist
+        rm -rf node_modules/@moritzbrantner/timeline-editor/dist
         cp -R .artifacts/maps-browser-package/ci-browser-dependencies/timeline-editor node_modules/@moritzbrantner/timeline-editor/dist
-        cp -R .artifacts/maps-browser-package/ci-browser-dependencies/editor-core node_modules/@moenarch/editor-core/dist
+        bun scripts/verify-editor-distribution.ts
         bun run test:browser:smoke
       install_playwright: true
       install_playwright_browsers: chromium
@@ -439,10 +436,9 @@ jobs:
         rm -rf public/wasm
         mkdir -p public
         cp -R .artifacts/maps-browser-package/public/wasm public/wasm
-        rm -rf node_modules/@moritzbrantner/ui/dist node_modules/@moritzbrantner/timeline-editor/dist node_modules/@moenarch/editor-core/dist
-        cp -R .artifacts/maps-browser-package/ci-browser-dependencies/ui node_modules/@moritzbrantner/ui/dist
+        rm -rf node_modules/@moritzbrantner/timeline-editor/dist
         cp -R .artifacts/maps-browser-package/ci-browser-dependencies/timeline-editor node_modules/@moritzbrantner/timeline-editor/dist
-        cp -R .artifacts/maps-browser-package/ci-browser-dependencies/editor-core node_modules/@moenarch/editor-core/dist
+        bun scripts/verify-editor-distribution.ts
         # mobile-chromium (#410) keeps the @mobile screenshot baselines from going stale unnoticed.
         bun run test:browser -- --project=chromium --project=mobile-chromium --workers=1 '${{ matrix.selection }}'
       install_playwright: true
@@ -507,10 +503,9 @@ jobs:
           rm -rf public/wasm
           mkdir -p public
           cp -R .artifacts/maps-browser-package/public/wasm public/wasm
-          rm -rf node_modules/@moritzbrantner/ui/dist node_modules/@moritzbrantner/timeline-editor/dist node_modules/@moenarch/editor-core/dist
-          cp -R .artifacts/maps-browser-package/ci-browser-dependencies/ui node_modules/@moritzbrantner/ui/dist
+          rm -rf node_modules/@moritzbrantner/timeline-editor/dist
           cp -R .artifacts/maps-browser-package/ci-browser-dependencies/timeline-editor node_modules/@moritzbrantner/timeline-editor/dist
-          cp -R .artifacts/maps-browser-package/ci-browser-dependencies/editor-core node_modules/@moenarch/editor-core/dist
+          bun scripts/verify-editor-distribution.ts
       - name: MapLibre oracle gate
         env:
           ORACLE_PYTHON: ${{ runner.temp }}/flip/bin/python
