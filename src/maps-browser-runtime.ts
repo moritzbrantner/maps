@@ -14,7 +14,7 @@ import {
 } from "./maps-tileset-style";
 import { decodeShortbreadTilePixels } from "./vector-tile-wasm";
 import { isMapsWebGpuAvailable, preferMapsWasmRendererModule } from "./aggregation-wasm";
-import { paintShortbreadTile } from "./shortbread-tile-paint";
+import { drawShortbreadTile, paintShortbreadTile } from "./shortbread-tile-paint";
 import type { ShortbreadTilePixels } from "./shortbread-tile-pixels";
 import { createMapsPointerGesture } from "./canvas-flat-gesture";
 import { drawCanvasSky, premultipliedCssColor } from "./canvas-sky";
@@ -31,7 +31,7 @@ import {
   type MapsKineticPanState,
   type MapsPanVelocity,
 } from "./canvas-flat-inertia";
-import { drawCanvasRasterTile } from "./canvas-raster-projective";
+import { drawCanvasRasterTile, projectAffineTile } from "./canvas-raster-projective";
 import { loadMapsCanvasStyleLayers, type MapsCanvasStyleLayers } from "./canvas-style-layers-wasm";
 import { fadeRasterPlacements } from "./raster-tile-transition";
 import {
@@ -2159,6 +2159,7 @@ function createFrameSynchronizer({
       { ...frame, placements },
       margin,
       viewportOnly,
+      { style: tilesetStyle(), tile: (key) => vectors.get(key)?.pixels ?? null },
     );
     let crossFading = false;
     if (canvasStyleLayers) {
@@ -2812,6 +2813,10 @@ function drawCanvasFrame(
   frame: MapsFlatRasterFrame,
   margin: number,
   viewportOnly: boolean,
+  basemap: {
+    style: MapsVectorBasemapStyle | undefined;
+    tile(key: string): ShortbreadTilePixels | null;
+  },
 ) {
   const context = canvas.getContext("2d");
   if (!context) return 0;
@@ -2836,6 +2841,20 @@ function drawCanvasFrame(
     if (viewportOnly && placement.visible === false) continue;
     const image = images.get(placement.tile.key);
     if (!image) continue;
+    // A decoded basemap tile draws its geometry; warped and fading tiles use its bitmap.
+    const vectorTile = (placement.opacity ?? 1) === 1 ? basemap.tile(placement.tile.key) : null;
+    const corners =
+      vectorTile && frame.camera.pitch === 0
+        ? projectAffineTile(placement, frame.renderCamera, viewport)
+        : null;
+    if (
+      vectorTile &&
+      corners &&
+      drawShortbreadTile(context, vectorTile, corners, ratio, basemap.style)
+    ) {
+      drawnTiles += 1;
+      continue;
+    }
     context.globalAlpha = placement.opacity ?? 1;
     if (
       drawCanvasRasterTile(

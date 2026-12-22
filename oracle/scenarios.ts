@@ -669,10 +669,22 @@ export const scenarios: Scenario[] = [
 // style layers draw from the same Rust frame as on WebGPU; these gaps are other Canvas
 // fallback subsystems.
 const canvasGap = (gate: Gate, reason: string): KnownGap => ({ gate, issue: 470, reason });
-const CANVAS_BASEMAP = canvasGap(
+const CANVAS_PITCHED_BASEMAP = canvasGap(
   "image",
-  "Canvas paints the tileset basemap per tile (paintShortbreadTile) with wider lines and outlines",
+  "Canvas warps a painted bitmap of each tileset basemap tile under a pitched camera",
 );
+const CANVAS_LINE_PATTERN = canvasGap(
+  "image",
+  "Canvas line patterns differ from MapLibre along the dashes, not only at antialiased edges",
+);
+/**
+ * Antialiasing only (measured, rounded up by about 15%): Canvas covers a pixel by area, MapLibre
+ * ramps a line's edge over one pixel, which shows along every thin diagonal of the basemap.
+ */
+const canvasAntialiasing = (flipMeanMax: number, flipP99Max: number): CanvasLane => ({
+  flipMeanMax,
+  flipP99Max,
+});
 const CANVAS_RASTER = canvasGap(
   "image",
   "Canvas raster tile resampling and overlay rasterization differ from MapLibre's GPU",
@@ -687,10 +699,12 @@ const canvasLanes: Record<string, CanvasLane> = {
   bearing: { knownGaps: [CANVAS_PROJECTIVE] },
   "church-site-discovery": { knownGaps: [CANVAS_RASTER] },
   clusters: { knownGaps: [CANVAS_RASTER] },
+  "fill-pattern": canvasAntialiasing(0.013, 0.1),
   hillshade: { knownGaps: [CANVAS_RELIEF] },
   "hillshade-terrain": { knownGaps: [CANVAS_RELIEF] },
   labels: { knownGaps: [CANVAS_RASTER] },
   "line-dash-caps-joins": { knownGaps: [CANVAS_RASTER] },
+  "line-pattern": { knownGaps: [CANVAS_LINE_PATTERN] },
   "line-styles": { knownGaps: [CANVAS_RASTER] },
   pitch: { knownGaps: [CANVAS_PROJECTIVE] },
   "source-location": { knownGaps: [CANVAS_RASTER] },
@@ -698,13 +712,25 @@ const canvasLanes: Record<string, CanvasLane> = {
   "steep-pitch-horizon": { knownGaps: [CANVAS_PROJECTIVE] },
   "steep-pitch-horizon-85": { knownGaps: [CANVAS_PROJECTIVE] },
   "steep-pitch-sky": { knownGaps: [CANVAS_PROJECTIVE] },
+  "symbol-alignment": canvasAntialiasing(0.007, 0.08),
+  "symbol-icon-lines": canvasAntialiasing(0.006, 0.08),
+  "symbol-icons": canvasAntialiasing(0.01, 0.12),
+  "symbol-lines": canvasAntialiasing(0.007, 0.08),
+  "symbol-sort-key": canvasAntialiasing(0.012, 0.08),
+  "symbol-variable-anchors": canvasAntialiasing(0.01, 0.12),
+  "symbol-z-order": canvasAntialiasing(0.011, 0.07),
+  "symbol-zoom": canvasAntialiasing(0.01, 0.12),
+  "symbol-zoom-anchors": canvasAntialiasing(0.007, 0.08),
+  symbols: canvasAntialiasing(0.01, 0.12),
+  "tileset-lines": canvasAntialiasing(0.007, 0.08),
+  "vector-tiles": canvasAntialiasing(0.01, 0.12),
   "zoom-crossfade": { knownGaps: [CANVAS_RASTER] },
 };
 for (const scenario of scenarios) {
-  // Every tileset-basemap scenario carries the basemap painting gap.
-  const tilesetBasemap = scenario.basemap === "vector";
+  const pitchedBasemap = scenario.basemap === "vector" && Boolean(scenario.camera.pitch);
   const lane =
-    canvasLanes[scenario.name] ?? (tilesetBasemap ? { knownGaps: [CANVAS_BASEMAP] } : null);
+    canvasLanes[scenario.name] ??
+    (pitchedBasemap ? { knownGaps: [CANVAS_PITCHED_BASEMAP] } : null);
   if (lane && !scenario.canvas) scenario.canvas = lane;
 }
 
