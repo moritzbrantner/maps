@@ -28,7 +28,7 @@ import {
   type GeoJsonSourceOptions,
 } from "./geojson-source";
 import type { MapFeatureInteractionProps } from "./map-interaction";
-import { MapView } from "./map-view";
+import { MapView, type FlatMapRuntime } from "./map-view";
 import { GeoJsonLayer, type GeoJsonLayerProps } from "./geojson-layer";
 import { BeeLineMeasurementLayer } from "./measurement-map-layer";
 import type { MapMeasurementProps } from "./measurement";
@@ -51,6 +51,12 @@ export type FlowMapProps<TProperties extends Record<string, unknown> = Record<st
   directionMarker?: FlowDirectionMarker;
   fitBoundsPadding?: number;
   fitToData?: boolean;
+  /**
+   * The Flat Map runtime. `"maps"` runs the first-party Rust/WASM runtime with a raster
+   * `mapStyle` (a style URL fails closed). The bee-line measurement layer mounts only when
+   * measurement props are given. MapLibre stays the default.
+   */
+  flatRuntime?: FlatMapRuntime;
   flowColor?: string;
   flowShape?: FlowShape;
   flowValueFormat?: (value: number, feature: FlowMapFeature<TProperties>) => string;
@@ -93,6 +99,7 @@ export function FlowMap<TProperties extends Record<string, unknown> = Record<str
   className,
   fitBoundsPadding = 56,
   fitToData = true,
+  flatRuntime,
   initialViewState,
   mapLabel = "Interactive flow map",
   mapStyle = defaultRasterMapStyle,
@@ -135,6 +142,7 @@ export function FlowMap<TProperties extends Record<string, unknown> = Record<str
       defaultViewState={defaultViewState}
       fitBoundsPadding={fitBoundsPadding}
       fitToData={fitToData}
+      flatRuntime={flatRuntime}
       initialViewState={initialViewState}
       mapDisplay={mapDisplay}
       mapLabel={mapLabel}
@@ -155,16 +163,18 @@ export function FlowMap<TProperties extends Record<string, unknown> = Record<str
         />
       ) : null}
       <FlowLayer {...(props as React.ComponentProps<typeof FlowLayer<TProperties>>)} flows={resolvedFlows} />
-      <BeeLineMeasurementLayer
-        measurementDistanceFormat={measurementDistanceFormat}
-        measurementDraftLineColor={measurementDraftLineColor}
-        measurementLineColor={measurementLineColor}
-        measurementMode={measurementMode}
-        measurements={measurements}
-        onMeasurementCreate={onMeasurementCreate}
-        onMeasurementDraftChange={onMeasurementDraftChange}
-        onMeasurementSelect={onMeasurementSelect}
-      />
+      {flatRuntime !== "maps" || measurementMode !== undefined || measurements !== undefined ? (
+        <BeeLineMeasurementLayer
+          measurementDistanceFormat={measurementDistanceFormat}
+          measurementDraftLineColor={measurementDraftLineColor}
+          measurementLineColor={measurementLineColor}
+          measurementMode={measurementMode}
+          measurements={measurements}
+          onMeasurementCreate={onMeasurementCreate}
+          onMeasurementDraftChange={onMeasurementDraftChange}
+          onMeasurementSelect={onMeasurementSelect}
+        />
+      ) : null}
       {children}
     </MapView>
   );

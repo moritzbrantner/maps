@@ -32,6 +32,12 @@ import type {
   MapFeatureInteractionProps,
 } from "./map-interaction";
 import { PointLayer, type PointLayerFeature } from "./point-layer";
+import {
+  MAP_LAYER_COMPONENT_KIND,
+  defineMapLayerResolver,
+  type MapLayerComponent,
+  type MapLayerResolveContext,
+} from "./map-layer-component";
 import type { MapRuntimeDataset } from "./map-runtime";
 import { MapSurfaceContext, useMapSurfaceViewState } from "./map-surface-context";
 import type { TemporalGeoJsonSupportedGeometry } from "./temporal-geojson-types";
@@ -194,6 +200,24 @@ export function MapDataset<
   return null;
 }
 
+(MapDataset as MapLayerComponent)[MAP_LAYER_COMPONENT_KIND] = "dataset";
+
+/**
+ * Dataset lookup for the first-party Maps runtime, which resolves Native Map Data layers without
+ * mounting them. `version` changes whenever a dataset registers or unregisters. Outside a
+ * `MapEngineProvider` the lookup throws, like the mounted layers do.
+ */
+export function useMapLayerResolveContext(): MapLayerResolveContext & { version: number } {
+  const context = useContext(MapRuntimeContext);
+  return useMemo(
+    () =>
+      context
+        ? { getDataset: context.getDataset, version: context.version }
+        : { getDataset: () => throwMissingMapRuntime(), version: 0 },
+    [context],
+  );
+}
+
 export type GeoClusterLayerProps = Omit<
   ClusterLayerProps<Record<string, unknown>>,
   "clusterRadius" | "points"
@@ -204,26 +228,33 @@ export type GeoClusterLayerProps = Omit<
   radius?: number;
 };
 
-export function GeoClusterLayer({
-  datasetId,
-  getFeatureColor: _getFeatureColor,
-  getFeatureRadius: _getFeatureRadius,
-  radius,
-  ...layerProps
-}: GeoClusterLayerProps) {
-  const { getDataset, version } = useMapRuntime();
-  const dataset = getDataset(datasetId);
-  useCompatibilityLayer("geo-clusters", datasetId, {
-    maxZoom: layerProps.maxZoom,
-    minZoom: layerProps.minZoom,
-    radius,
+export function GeoClusterLayer(props: GeoClusterLayerProps) {
+  const runtime = useMapRuntime();
+  useCompatibilityLayer("geo-clusters", props.datasetId, {
+    maxZoom: props.maxZoom,
+    minZoom: props.minZoom,
+    radius: props.radius,
   });
-  void version;
+  return resolveGeoClusterLayer(props, runtime);
+}
 
+function resolveGeoClusterLayer(
+  {
+    datasetId,
+    getFeatureColor: _getFeatureColor,
+    getFeatureRadius: _getFeatureRadius,
+    radius,
+    ...layerProps
+  }: GeoClusterLayerProps,
+  { getDataset }: MapLayerResolveContext,
+) {
+  const dataset = getDataset(datasetId);
   if (dataset?.kind !== "geo-points") return null;
 
   return <ClusterLayer {...layerProps} clusterRadius={radius} points={dataset.points} />;
 }
+
+defineMapLayerResolver(GeoClusterLayer, resolveGeoClusterLayer);
 
 export type GeoPointLayerProps = {
   datasetId: string;
@@ -234,11 +265,13 @@ export type GeoPointLayerProps = {
 } & MapFeatureInteractionProps<IndexedMapPoint>;
 
 export function GeoPointLayer(props: GeoPointLayerProps) {
-  const { getDataset, version } = useMapRuntime();
-  const dataset = getDataset(props.datasetId);
+  const runtime = useMapRuntime();
   useCompatibilityLayer("geo-points", props.datasetId);
-  void version;
+  return resolveGeoPointLayer(props, runtime);
+}
 
+function resolveGeoPointLayer(props: GeoPointLayerProps, { getDataset }: MapLayerResolveContext) {
+  const dataset = getDataset(props.datasetId);
   if (dataset?.kind !== "geo-points") return null;
 
   return (
@@ -267,6 +300,8 @@ export function GeoPointLayer(props: GeoPointLayerProps) {
   );
 }
 
+defineMapLayerResolver(GeoPointLayer, resolveGeoPointLayer);
+
 export type GeoHeatLayerProps = Omit<HeatLayerProps, "heatmapRadius" | "points"> & {
   datasetId: string;
   getFeatureColor?: (feature: HeatLayerFeature) => string;
@@ -274,21 +309,26 @@ export type GeoHeatLayerProps = Omit<HeatLayerProps, "heatmapRadius" | "points">
   radiusMeters?: number;
 };
 
-export function GeoHeatLayer({
-  datasetId,
-  getFeatureColor: _getFeatureColor,
-  getFeatureRadius: _getFeatureRadius,
-  radiusMeters,
-  ...layerProps
-}: GeoHeatLayerProps) {
-  const { getDataset, version } = useMapRuntime();
-  const dataset = getDataset(datasetId);
-  useCompatibilityLayer("geo-heat", datasetId, {
-    radiusMeters,
-    weightMetric: layerProps.weightMetric,
+export function GeoHeatLayer(props: GeoHeatLayerProps) {
+  const runtime = useMapRuntime();
+  useCompatibilityLayer("geo-heat", props.datasetId, {
+    radiusMeters: props.radiusMeters,
+    weightMetric: props.weightMetric,
   });
-  void version;
+  return resolveGeoHeatLayer(props, runtime);
+}
 
+function resolveGeoHeatLayer(
+  {
+    datasetId,
+    getFeatureColor: _getFeatureColor,
+    getFeatureRadius: _getFeatureRadius,
+    radiusMeters,
+    ...layerProps
+  }: GeoHeatLayerProps,
+  { getDataset }: MapLayerResolveContext,
+) {
+  const dataset = getDataset(datasetId);
   if (dataset?.kind !== "geo-points") return null;
 
   return (
@@ -300,20 +340,29 @@ export function GeoHeatLayer({
   );
 }
 
+defineMapLayerResolver(GeoHeatLayer, resolveGeoHeatLayer);
+
 export type GeoFlowLayerProps = Omit<FlowLayerProps, "flows"> & {
   datasetId: string;
 };
 
-export function GeoFlowLayer({ datasetId, ...layerProps }: GeoFlowLayerProps) {
-  const { getDataset, version } = useMapRuntime();
-  const dataset = getDataset(datasetId);
-  useCompatibilityLayer("geo-flows", datasetId, { weightMetric: layerProps.weightMetric });
-  void version;
+export function GeoFlowLayer(props: GeoFlowLayerProps) {
+  const runtime = useMapRuntime();
+  useCompatibilityLayer("geo-flows", props.datasetId, { weightMetric: props.weightMetric });
+  return resolveGeoFlowLayer(props, runtime);
+}
 
+function resolveGeoFlowLayer(
+  { datasetId, ...layerProps }: GeoFlowLayerProps,
+  { getDataset }: MapLayerResolveContext,
+) {
+  const dataset = getDataset(datasetId);
   if (dataset?.kind !== "geo-flows") return null;
 
   return <FlowLayer {...layerProps} flows={dataset.flows} />;
 }
+
+defineMapLayerResolver(GeoFlowLayer, resolveGeoFlowLayer);
 
 export type EngineGeoJsonLayerFeature<
   TProperties extends Record<string, unknown> = Record<string, unknown>,
@@ -334,11 +383,16 @@ export type EngineGeoJsonLayerProps = {
   MapFeatureInteractionProps<EngineGeoJsonLayerFeature>;
 
 export function EngineGeoJsonLayer(props: EngineGeoJsonLayerProps) {
-  const { getDataset, version } = useMapRuntime();
-  const dataset = getDataset(props.datasetId);
+  const runtime = useMapRuntime();
   useCompatibilityLayer("geojson", props.datasetId);
-  void version;
+  return resolveEngineGeoJsonLayer(props, runtime);
+}
 
+function resolveEngineGeoJsonLayer(
+  props: EngineGeoJsonLayerProps,
+  { getDataset }: MapLayerResolveContext,
+) {
+  const dataset = getDataset(props.datasetId);
   if (dataset?.kind !== "geojson") return null;
 
   return (
@@ -381,12 +435,16 @@ export function EngineGeoJsonLayer(props: EngineGeoJsonLayerProps) {
   );
 }
 
+defineMapLayerResolver(EngineGeoJsonLayer, resolveEngineGeoJsonLayer);
+
 function useMapRuntime() {
   const context = useContext(MapRuntimeContext);
-  if (!context) {
-    throw new Error("Maps-native dataset components must be used within a MapEngineProvider.");
-  }
+  if (!context) throwMissingMapRuntime();
   return context;
+}
+
+function throwMissingMapRuntime(): never {
+  throw new Error("Maps-native dataset components must be used within a MapEngineProvider.");
 }
 
 function callCompatibilityEngine(
