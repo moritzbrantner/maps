@@ -6,7 +6,9 @@ target:
   working_directory: ..
   inherit_env:
     - HOME
-    - MAPS_TEMPORAL_OBSERVATION
+    - MAPS_JOURNEY_OBSERVATIONS
+    - MAPS_JOURNEY_SITE
+    - MAPS_RUNTIME_PROFILE_IMPLEMENTATION
     - PATH
     - PLAYWRIGHT_BROWSERS_PATH
     - TMPDIR

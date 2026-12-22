@@ -4,13 +4,11 @@
 // Maps arranges a production build of the temporal playback fixture and owns the user journey,
 // the temporal work counters (`src/temporal-work.ts`) and the Map View runtime counters
 // (`e2e/helpers/mixed-layer-work.ts`); runtime-profiler owns Chromium launch, tracing,
-// normalization and the immutable bundle. The journey writes its Maps-side observation
+// normalization and the immutable bundle. The journey records its Maps-side observation
 // (per-phase frame intervals, long tasks, temporal and runtime work, input → presented latency
-// and JS heap) to MAPS_TEMPORAL_OBSERVATION when that path is set.
+// and JS heap) through `runSiteJourney`, which also serves the prebuilt sites of a comparison.
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import type { Server } from "node:http";
-import os from "node:os";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page } from "playwright";
@@ -24,12 +22,12 @@ import {
 } from "../e2e/helpers/mixed-layer-work.ts";
 import type { TemporalPlaybackWork, TemporalWorkTotals } from "../src/temporal-work.ts";
 import {
-  buildFixtureSite,
   createHeapSampler,
+  fixtureSiteBuilder,
   installJourneyTiming,
   readJourneyTiming,
   resetJourneyTiming,
-  serveStatic,
+  runSiteJourney,
   summarize,
   summarizeLongTasks,
   type HeapSample,
@@ -89,22 +87,10 @@ declare global {
   }
 }
 
-export async function run({ page }: { page: Page }) {
-  const tempRoot = mkdtempSync(path.join(os.tmpdir(), "maps-temporal-profile-"));
-  let server: Server | undefined;
-  try {
-    const outDir = path.join(tempRoot, "site");
-    buildFixtureSite(tempRoot, outDir, FIXTURE);
-    server = await serveStatic(outDir);
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("static server has no port");
-    const observation = await profileJourney(page, `http://127.0.0.1:${address.port}`);
-    const output = process.env.MAPS_TEMPORAL_OBSERVATION;
-    if (output) writeFileSync(output, `${JSON.stringify(observation, null, 2)}\n`);
-  } finally {
-    await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
-    rmSync(tempRoot, { force: true, recursive: true });
-  }
+export const buildSite = fixtureSiteBuilder(FIXTURE);
+
+export function run({ page }: { page: Page }) {
+  return runSiteJourney({ build: buildSite, profile: (origin) => profileJourney(page, origin) });
 }
 
 async function profileJourney(page: Page, origin: string) {
@@ -260,7 +246,6 @@ async function profileJourney(page: Page, origin: string) {
       ],
     },
     unavailable: [
-      "reference/parent comparison: no other implementation or parent revision runs this journey",
       "GPU completion time (frame intervals are requestAnimationFrame intervals)",
     ],
   };

@@ -91,7 +91,7 @@ This is a planning snapshot, not a substitute for issue/PR evidence. Update a ro
 | GeoJSON polygon fills/strokes and holes | Yes | Yes (#161: WebGPU matches the Canvas oracle) | In progress | Polygons are GPU-retained (#196): Rust lowers rings once and camera frames upload nothing. Frames that mix polygons, lines and points keep them retained as point and shape groups in one painter order (#195). Deterministic work contracts (#189, `performance:work`) hold camera pan and zoom/bearing at 100/1k/10k polygons to zero geometry rebuilds and uploads, in-place shape updates (`updateRetainedPolygons`) to work linear in the changed shapes only, and dataset replacement to declared linear work. |
 | Picking, hover and selection | Yes | Yes | In progress | Preserve Maps feature/primitive identity; optimize misses/broad phase only from representative pointer evidence. The mixed-layer journey (#170, `mixed-layer-journey-v1`) now records pointer → Map UI latency, and a hover change repaints only the application overlay. Its parent-versus-candidate Moonlight comparison passed (Canvas fallback, see [below](#mixed-layer-map-view-composition-170)). Historical selection validity (#170 phase D): selection, hover and popup clear in the render the Map-Scoped Timeline leaves a feature's period, with browser evidence on the Maps runtime (`e2e/maps-historical-selection.spec.ts`); no Fast evidence recorded for it. The History demo's integrated journey (#231 phase D) runs on the Maps runtime with the same composition and clock (`?acceptance=maps-runtime-history`, `e2e/maps-history-runtime.spec.ts`), and a popup now closes when the controlled selection that selected its feature moves away, as on MapLibre; no Fast evidence recorded for it. |
 | Heat/scalar surfaces | Developed: density and masked field on the public HeatLayer API, including GPU raster presentation and Canvas fallback | Correct on Chromium SwiftShader and Canvas: deterministic and retained-vs-uncached oracles, masks/holes, browser alignment during pan/zoom/orientation/resize and mutation/teardown coverage | Verified on the interleaved RTX 3060 Ti journey (#171): pitched p95 16.7–16.8 ms, zero pitched long tasks; see hardware scope and remaining transient costs below | Prepared TypeScript rasters now upload once per image to the existing wgpu backend and draw in application painter order. Camera frames retain textures; replacement/removal/disposal release them. Initial density indexing runs once after module loading. See [GPU evidence](#heatscalar-gpu-continuation-171). |
-| Moving features and Map-Scoped Timeline | Yes (#172 A: moving tracks over static regions on `flatRuntime="maps"` with one public map-scoped clock and play/pause/seek; #172 D: `TemporalClusteredMap` clustering and `TemporalHeatMap` heat over static regions on `flatRuntime="maps"`, both on one shared clock, with no MapLibre canvas, `e2e/maps-temporal-composition.spec.ts`) | Partial (#172 A–C: seek/playback parity and edge sequences against an independent naive sampler, async/source-change guards, Rust/WASM sampler parity in the browser; #172 D: clusters at the map-scoped time equal clustering the naive sample through seek, playback, backward seek and resume, and a direct seek, playback then seek, and a burst of seeks present identical cluster and heat pixels on WebGPU and the Canvas fallback; screenshots and picking while camera and features move together are not covered) | In progress (#172 E: work counters and the full-map journey `temporal-playback-journey-v1` measured, see [below](#moving-features-fast-evidence-172-phase-e); every phase inside the frame budget at 2,000 tracks on the Canvas fallback; no reference comparison, so no Fast verdict) | Rust samples moving tracks; TypeScript keeps the clock and application data. Time changes only sample and rebuild the aggregation index (declared required work); camera frames and unrelated commits do no temporal work; static regions and tiles stay retained. The counters found and fixed re-preparation on runtime status changes, a placeholder-time sample on remount and a Rust aggregation trap on empty point sets. Phase D found and fixed heat and cluster Map Layers remounting whenever a temporal overlay before them became empty or non-empty. |
+| Moving features and Map-Scoped Timeline | Yes (#172 A: moving tracks over static regions on `flatRuntime="maps"` with one public map-scoped clock and play/pause/seek; #172 D: `TemporalClusteredMap` clustering and `TemporalHeatMap` heat over static regions on `flatRuntime="maps"`, both on one shared clock, with no MapLibre canvas, `e2e/maps-temporal-composition.spec.ts`) | Partial (#172 A–C: seek/playback parity and edge sequences against an independent naive sampler, async/source-change guards, Rust/WASM sampler parity in the browser; #172 D: clusters at the map-scoped time equal clustering the naive sample through seek, playback, backward seek and resume, and a direct seek, playback then seek, and a burst of seeks present identical cluster and heat pixels on WebGPU and the Canvas fallback; screenshots and picking while camera and features move together are not covered) | Yes on the Canvas fallback (#172 E: work counters and the full-map journey `temporal-playback-journey-v1` at 2,000 tracks, with a passed parent-versus-candidate Moonlight comparison, see [below](#moving-features-fast-evidence-172-phase-e); WebGPU timing is not measured) | Rust samples moving tracks; TypeScript keeps the clock and application data. Time changes only sample and rebuild the aggregation index (declared required work); camera frames and unrelated commits do no temporal work; static regions and tiles stay retained. The counters found and fixed re-preparation on runtime status changes, a placeholder-time sample on remount and a Rust aggregation trap on empty point sets. Phase D found and fixed heat and cluster Map Layers remounting whenever a temporal overlay before them became empty or non-empty. |
 | Geographic transforms and operations (#173) | Phase A: usable standalone data-only APIs and timeline metric transform reference | Regional transform/static-operation fixtures; full runtime parity awaits B/C/E | Not measured; D/E pending | [Regional contract and public static example](geojson.md#regional-transforms-and-static-operations). TypeScript remains the phase-A reference; #173 stays open through approved A→B→C→D→E and final authoritative-path evidence. |
 | Measurement and GeoJSON editing | Partial (#174 A): controlled bee-line measurement on the first-party Map View with mixed Map Layers; geometry editing remains MapLibre-backed pending B | Partial: public integration tests and real Rust/WASM browser evidence on Canvas/WebGPU cover bearing, create/select/save, navigation ownership and draft cancellation including pitch restriction | Not yet: dense-edit/measurement profiling and work counters remain #174 E | The consumer retains document/save ownership. Exact inputs depend on #173 and phase C; wider editor correctness is phase D. A is an integrated measurement slice, not completion of #174. |
 | MVT/vector source lifecycle | Partial | Partial | Not yet | Finish the production source/cache contract and polygon geometry path before performance promotion. Opt-in raw-tile persistence (#264 phase 1) is developed with correctness coverage; its Fast evidence is not measured yet. |
@@ -422,7 +422,7 @@ raster base, clusters, flow, polygon, points and anchored Map UI. See
 
 **Fast verdict: passed** on the owner's gate for #170 (Q1a): the first comparable,
 non-regressing parent-versus-candidate Moonlight comparison. See
-[the comparison contract](engine-evidence.md#parent-comparison-the-170-fast-verdict).
+[the comparison contract](engine-evidence.md#parent-comparison-the-170-and-172-fast-verdicts).
 
 - **Revisions.** Candidate `27720cebcbf3951913b22ee30993d9888890690e`, the change that
   added the comparison. Parent `93cd9307a87455b098c75e06aafc5aab0a0d5b01`. Both WASM
@@ -769,9 +769,40 @@ shared clock sampled the clock's placeholder time before the kept time; and the 
 aggregation index trapped on an empty point set, which any empty clustered Map Layer on the
 Maps runtime could reach.
 
-No reference implementation runs the journey, so comparison is unavailable and the Fast gate
-stays open; WebGPU timing and larger track counts are not measured. Temporal cluster/heat
-composition (phase D) has no Fast evidence.
+**Fast verdict: passed** on the owner's gate for #172 (Q2): a recorded Maps baseline, parent
+versus candidate, evaluated by Moonlight. See
+[the comparison contract](engine-evidence.md#parent-comparison-the-170-and-172-fast-verdicts).
+
+- **Revisions.** Candidate `d04c464ca9ddbe5b8504ef4280ff7676d1f6a495`, the change that ran this
+  journey through the comparison. Parent `ed7422f84dfd083d553da36ddde37d60bf31c7d7`. The candidate
+  changes only evidence scripts, so both builds contain the same engine code: this records the
+  regression baseline and is not evidence of a speed-up. Both WASM packages had SHA-256
+  `c6ebdcbeef3b0a6170e8551585d1e112415b9b359c9748c18426851bb1438288`.
+- **Environment.** Playwright 1.64.1, Node 24.16.0, the pinned runtime-profiler `fd26af0` and
+  Moonlight `b580327`, on Linux x64. The backend was the Canvas fallback. Other builds ran on
+  the machine at the same time.
+- **Outcome.** Browser evidence was `comparable` and the workload matched. Round 1 (parent
+  first) scored 96 and round 2 (candidate first) scored 100, against Moonlight's minimum of 75
+  with 5 samples each. The candidate kept the work contract in every journey.
+- **Journey (median of 10 measured journeys per revision, parent → candidate).**
+
+  | Phase | Duration | rAF interval p95 | Long tasks |
+  | --- | ---: | ---: | ---: |
+  | Playback | 3894 → 3582 ms | 33.4 → 33.4 ms | 0.5 → 0 |
+  | Seek | 894 → 894 ms | 16.7 → 16.8 ms | 0 → 0 |
+  | Scrub | 1511 → 1504 ms | 16.8 → 16.8 ms | 0 → 0 |
+  | Pan, paused | 715 → 716 ms | 16.8 → 16.8 ms | 0 → 0 |
+  | Pan, playing | 1775 → 1661 ms | 33.3 → 25.1 ms | 0 → 0 |
+  | Source replacement | 393 → 393 ms | 16.7 → 16.7 ms | 0 → 0 |
+  | Unrelated commits | 763 → 763 ms | 16.8 → 16.8 ms | 0 → 0 |
+  | Teardown | 545 → 557 ms | 16.7 → 16.8 ms | 0 → 0 |
+
+  Input → presented had a median p50 of 29.5 ms on both. Whole-process journeys took
+  11.0–20.7 s on the parent and 11.7–22.3 s on the candidate. Playback and panning while
+  playing missed frames on both sides, unlike the two captures above on a quieter machine.
+- **Not measured.** WebGPU timing, larger track counts, and temporal cluster/heat composition
+  (phase D) as a workload of its own. Moving-camera screenshots and picking belong to #432 and
+  #433.
 
 ### Content-pinned Atlas tileset on Pages (#270)
 
