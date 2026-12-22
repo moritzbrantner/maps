@@ -578,7 +578,6 @@ function drawLine<TFeature>(
     }
     return;
   }
-  traceLine(context, scene.points, false);
   const width = interactionStrokeWidth(primitive.strokeWidth, selected, hovered);
   context.globalAlpha = primitive.strokeOpacity;
   context.lineCap = primitive.lineCap ?? "round";
@@ -587,11 +586,68 @@ function drawLine<TFeature>(
   context.lineWidth = width;
   context.strokeStyle = primitive.strokeColor;
   // MapLibre dash lengths are in line widths.
-  const dashes = primitive.lineDasharray ?? [];
-  if (dashes.length > 0) context.setLineDash(dashes.map((dash) => dash * width));
-  context.stroke();
+  const dashes = (primitive.lineDasharray ?? []).map((dash) => dash * width);
+  if (dashes.length > 0 && patterns) {
+    drawLinePieces(context, primitive.coordinates, patterns, (points, distances) => {
+      // Dashes are measured in tile px: they grow with the zoom fraction, as patterns do.
+      let screen = 0;
+      let tile = 0;
+      context.beginPath();
+      points.forEach((point, index) => {
+        const previous = points[index - 1];
+        if (!point) return;
+        if (!previous) {
+          context.moveTo(point.x, point.y);
+          return;
+        }
+        context.lineTo(point.x, point.y);
+        screen += Math.hypot(point.x - previous.x, point.y - previous.y);
+        tile += distances[index]! - distances[index - 1]!;
+      });
+      if (tile <= 0) return;
+      context.setLineDash(dashes.map((dash) => (dash * screen) / tile));
+      context.stroke();
+    });
+  } else {
+    traceLine(context, scene.points, false);
+    if (dashes.length > 0) context.setLineDash(dashes);
+    context.stroke();
+  }
   if (dashes.length > 0) context.setLineDash([]);
   context.globalAlpha = 1;
+}
+
+/**
+ * Draws a line whose dashes or pattern run along it the way MapLibre does: per GeoJSON tile it
+ * crosses, clipped to the tile, with distances (tile px) restarting in each. A point behind
+ * the camera is `null`.
+ */
+function drawLinePieces(
+  context: CanvasRenderingContext2D,
+  coordinates: readonly (readonly [number, number])[],
+  { linePieces, project, zoom }: CanvasMapPatterns,
+  draw: (points: readonly (MapScreenPoint | null)[], distances: readonly number[]) => void,
+) {
+  for (const { bounds, points } of linePieces(coordinates, patternTileZoom(zoom))) {
+    const [west, south, east, north] = bounds;
+    const corners: [number, number][] = [
+      [west, north],
+      [east, north],
+      [east, south],
+      [west, south],
+    ];
+    const tile = corners.map((corner) => projectPoint(project, corner));
+    context.save();
+    if (tile.every((corner) => corner !== null)) {
+      traceLine(context, tile as MapScreenPoint[], true);
+      context.clip();
+    }
+    draw(
+      points.map(([longitude, latitude]) => projectPoint(project, [longitude, latitude])),
+      points.map(([, , distance]) => distance),
+    );
+    context.restore();
+  }
 }
 
 function drawPolygon<TFeature>(
@@ -720,32 +776,16 @@ function drawPatternedLine(
   const halfWidth = width / 2 + 0.5 / (context.getTransform?.().a || 1);
   const acrossScale = (2 * halfWidth) / (image.height + 2);
   const edge = width / 2;
-  for (const piece of patterns.linePieces(coordinates, patternTileZoom(patterns.zoom))) {
-    const [west, south, east, north] = piece.bounds;
-    const tile = [
-      [west, north],
-      [east, north],
-      [east, south],
-      [west, south],
-    ].map((corner) => projectPoint(patterns.project, corner as [number, number]));
-    const points = piece.points.map(([longitude, latitude]) =>
-      projectPoint(patterns.project, [longitude, latitude]),
-    );
-    context.save();
-    // Each tile draws its own copy of the buffered line, inside the tile.
-    if (tile.every((corner) => corner !== null)) {
-      traceLine(context, tile as MapScreenPoint[], true);
-      context.clip();
-    }
-    context.globalAlpha = opacity;
-    context.fillStyle = pattern;
+  context.globalAlpha = opacity;
+  context.fillStyle = pattern;
+  drawLinePieces(context, coordinates, patterns, (points, distances) => {
     for (let index = 0; index + 1 < points.length; index += 1) {
       const start = points[index];
       const end = points[index + 1];
       if (!start || !end) continue;
-      const distance = piece.points[index]![2];
+      const distance = distances[index]!;
       const length = Math.hypot(end.x - start.x, end.y - start.y);
-      const tileLength = piece.points[index + 1]![2] - distance;
+      const tileLength = distances[index + 1]! - distance;
       if (length === 0 || tileLength <= 0) continue;
       // Screen px per tile px along this segment: the zoom fraction, and foreshortening.
       const tileToScreen = length / tileLength;
@@ -775,8 +815,7 @@ function drawPatternedLine(
       context.closePath();
       context.fill();
     }
-    context.restore();
-  }
+  });
   context.globalAlpha = 1;
 }
 

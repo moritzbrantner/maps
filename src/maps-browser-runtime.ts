@@ -32,7 +32,11 @@ import {
   type MapsKineticPanState,
   type MapsPanVelocity,
 } from "./canvas-flat-inertia";
-import { drawCanvasRasterTile, projectAffineTile } from "./canvas-raster-projective";
+import {
+  alignRasterPlacement,
+  drawCanvasRasterTile,
+  projectAffineTile,
+} from "./canvas-raster-projective";
 import { loadMapsCanvasStyleLayers, type MapsCanvasStyleLayers } from "./canvas-style-layers-wasm";
 import { fadeRasterPlacements } from "./raster-tile-transition";
 import {
@@ -1644,10 +1648,15 @@ function createFrameSynchronizer({
     return request;
   }
 
-  /** What Canvas patterns are drawn from, once the style's sprite is decoded (#350). */
+  /** What Canvas dashes and patterns are drawn from; images once the sprite is decoded (#350). */
+  const imagelessPatternSource: CanvasMapPatternSource = {
+    images: () => null,
+    linePieces: patternLinePieces,
+  };
   function canvasPatternSource() {
+    if (!runtime.linePieces) return null;
     const url = sprite();
-    return (url ? canvasPatternSources.get(url) : undefined) ?? null;
+    return (url ? canvasPatternSources.get(url) : undefined) ?? imagelessPatternSource;
   }
   /** Pieces depend on the line and the floored zoom only, so camera frames reuse them. */
   const linePieces = new WeakMap<object, { pieces: CanvasMapLinePiece[]; tileZoom: number }>();
@@ -2876,7 +2885,10 @@ function drawCanvasFrame(
       drawCanvasRasterTile(
         context,
         image,
-        placement,
+        // As on WebGPU: only raster tiles, and only at rest, snap to the pixel grid.
+        viewportOnly || basemap.tile(placement.tile.key)
+          ? placement
+          : alignRasterPlacement(placement, frame.renderCamera),
         frame.renderCamera,
         viewport,
         ratio,

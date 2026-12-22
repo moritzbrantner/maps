@@ -674,37 +674,34 @@ const CANVAS_PITCHED_BASEMAP = canvasGap(
   "Canvas warps a painted bitmap of each tileset basemap tile under a pitched camera",
 );
 /**
- * Antialiasing only (measured, rounded up by about 15%): Canvas covers a pixel by area, MapLibre
- * ramps a line's edge over one pixel, which shows along every thin diagonal of the basemap.
+ * Rasterization only (measured, rounded up by about 15%): Canvas covers a pixel by area, MapLibre
+ * ramps an edge over one pixel, which shows along thin lines and circle outlines. Between zooms
+ * Canvas also rounds interpolated raster colors differently, by less than one 8-bit step on
+ * average, which FLIP counts over the whole map.
  */
 const canvasAntialiasing = (flipMeanMax: number, flipP99Max: number): CanvasLane => ({
   flipMeanMax,
   flipP99Max,
 });
-const CANVAS_RASTER = canvasGap(
-  "image",
-  "Canvas raster tile resampling and overlay rasterization differ from MapLibre's GPU",
-);
 const CANVAS_PROJECTIVE = canvasGap(
   "image",
-  "Canvas rotated/pitched raster tiles and horizon differ from MapLibre",
+  "Canvas shows seams between turned raster tiles and warps pitched ones in flat triangles",
 );
 const CANVAS_RELIEF = canvasGap("image", "Canvas draws no hillshade or terrain relief");
 const canvasLanes: Record<string, CanvasLane> = {
-  "atlas-flows": { knownGaps: [CANVAS_RASTER] },
+  "atlas-flows": canvasAntialiasing(0.037, 0.2),
   bearing: { knownGaps: [CANVAS_PROJECTIVE] },
-  "church-site-discovery": { knownGaps: [CANVAS_RASTER] },
-  clusters: { knownGaps: [CANVAS_RASTER] },
+  "church-site-discovery": canvasAntialiasing(0.046, 0.21),
+  clusters: canvasAntialiasing(0.034, 0.21),
   "fill-pattern": canvasAntialiasing(0.013, 0.1),
   hillshade: { knownGaps: [CANVAS_RELIEF] },
   "hillshade-terrain": { knownGaps: [CANVAS_RELIEF] },
-  labels: { knownGaps: [CANVAS_RASTER] },
-  "line-dash-caps-joins": { knownGaps: [CANVAS_RASTER] },
+  labels: canvasAntialiasing(0.033, 0.16),
+  "line-dash-caps-joins": canvasAntialiasing(0.012, 0.15),
   // The patterns are in phase; their texels are resampled along the line by Canvas's filter.
   "line-pattern": canvasAntialiasing(0.023, 0.27),
-  "line-styles": { knownGaps: [CANVAS_RASTER] },
+  "line-styles": canvasAntialiasing(0.01, 0.12),
   pitch: { knownGaps: [CANVAS_PROJECTIVE] },
-  "source-location": { knownGaps: [CANVAS_RASTER] },
   "steep-pitch": { knownGaps: [CANVAS_PROJECTIVE] },
   "steep-pitch-horizon": { knownGaps: [CANVAS_PROJECTIVE] },
   "steep-pitch-horizon-85": { knownGaps: [CANVAS_PROJECTIVE] },
@@ -721,7 +718,7 @@ const canvasLanes: Record<string, CanvasLane> = {
   symbols: canvasAntialiasing(0.01, 0.12),
   "tileset-lines": canvasAntialiasing(0.007, 0.08),
   "vector-tiles": canvasAntialiasing(0.01, 0.12),
-  "zoom-crossfade": { knownGaps: [CANVAS_RASTER] },
+  "zoom-crossfade": canvasAntialiasing(0.027, 0.05),
 };
 for (const scenario of scenarios) {
   const pitchedBasemap = scenario.basemap === "vector" && Boolean(scenario.camera.pitch);

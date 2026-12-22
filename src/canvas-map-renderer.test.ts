@@ -288,6 +288,41 @@ describe("Canvas patterns (#350)", () => {
     expect(lineRecord.context.stroke).not.toHaveBeenCalled();
   });
 
+  it("restarts dashes in every tile piece, growing with the zoom fraction", () => {
+    const project = projector(4.5);
+    const px = (degrees: number) => (degrees / 360) * 512 * 2 ** 4;
+    const dashed: MapRenderLine = {
+      ...line("dashed", [
+        [0, 0],
+        [25, 0],
+      ]),
+      lineDasharray: [2, 1],
+      strokeWidth: 4,
+    };
+    const { context } = draw(dashed, {
+      images: () => null,
+      linePieces: () => [
+        { bounds: [0, -20, 22.5, 0], points: [[0, 0, 0], [22.5, 0, px(22.5)]] },
+        { bounds: [22.5, -20, 45, 0], points: [[20, 0, 0], [25, 0, px(5)]] },
+      ],
+      project,
+      zoom: 4.5,
+    });
+    expect(context.clip).toHaveBeenCalledTimes(2);
+    expect(context.stroke).toHaveBeenCalledTimes(2);
+    const dashes = vi.mocked(context.setLineDash).mock.calls.map(([values]) => values);
+    expect(dashes).toHaveLength(3);
+    for (const [dash, gap] of dashes.slice(0, 2) as [number, number][]) {
+      expect(dash).toBeCloseTo(8 * 2 ** 0.5, 6);
+      expect(gap).toBeCloseTo(4 * 2 ** 0.5, 6);
+    }
+    expect(dashes[2]).toEqual([]);
+    expect(vi.mocked(context.moveTo).mock.calls).toContainEqual([
+      project([20, 0]).x,
+      project([20, 0]).y,
+    ]);
+  });
+
   it("draws a line pattern per tile piece and segment, the image spanning its width", () => {
     // Half a zoom past the floored one: 2^0.5 screen px per tile px.
     const project = projector(4.5);

@@ -136,6 +136,20 @@ export function buildCanvasRasterTriangles(
   return triangles;
 }
 
+/** The placement moved onto the pixel grid by Rust's `rasterAlignment`, as MapLibre draws it. */
+export function alignRasterPlacement(
+  placement: MapsRasterTilePlacement,
+  { rasterAlignment }: MapsRasterRenderCamera,
+): MapsRasterTilePlacement {
+  if (!rasterAlignment) return placement;
+  const [x, y] = rasterAlignment;
+  return {
+    ...placement,
+    localNorth: placement.localNorth + y,
+    localWest: placement.localWest + x,
+  };
+}
+
 /** The tile's screen corners when the camera maps it without perspective, else `null`. */
 export function projectAffineTile(
   placement: MapsRasterTilePlacement,
