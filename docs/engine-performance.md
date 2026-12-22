@@ -580,10 +580,10 @@ depends on every position, so this is the declared required work, not an increme
 promise. Camera frames and unrelated commits neither prepare nor sample, and no phase rewrote
 the static regions or re-uploaded tiles.
 
-**Not a Fast verdict.** Every phase stayed inside the frame budget with no long task at 2,000
-tracks on the Canvas fallback. No reference implementation or parent revision runs this
-journey, so the comparison is unavailable; WebGPU timing and larger track counts are not
-measured.
+Every phase of these captures stayed inside the frame budget with no long task at 2,000 tracks
+on the Canvas fallback. They are descriptive; the Fast verdict is the later
+[parent comparison](feature-completion.md#moving-features-fast-evidence-172-phase-e). WebGPU
+timing and larger track counts are not measured.
 
 ## Animated camera transitions (#433 Fast)
 

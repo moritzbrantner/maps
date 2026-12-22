@@ -122,7 +122,7 @@ jobs:
           bun --version
           wasm-bindgen --version
           cargo --version
-          node --test scripts/install-wasm-bindgen-ci.test.ts scripts/pages-workflow.test.ts scripts/provisioning-comparison.test.ts scripts/atlas-tileset-evaluation.test.ts scripts/mixed-layer-evaluation.test.ts
+          node --test scripts/install-wasm-bindgen-ci.test.ts scripts/pages-workflow.test.ts scripts/provisioning-comparison.test.ts scripts/atlas-tileset-evaluation.test.ts scripts/journey-evaluation.test.ts
           bun run verify:rust
 
   git-install-validation:
