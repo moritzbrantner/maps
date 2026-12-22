@@ -153,38 +153,47 @@ Limits:
 - Without `--reference`, `evaluation.json` records the outcome as `unavailable`: that
   capture is descriptive, not a Fast verdict. The parent comparison below renders one.
 
-### Parent comparison: the #170 Fast verdict
+### Parent comparison: the #170 and #172 Fast verdicts
 
-The owner chose a parent-versus-candidate Moonlight comparison as #170's Fast gate (Q1a):
-it passes on the first comparable, non-regressing run. Give the verifier a clean checkout of
-the candidate's first parent:
+The owner chose a parent-versus-candidate Moonlight comparison as the Fast gate of #170 (Q1a)
+and #172 (Q2): it passes on the first comparable, non-regressing run. Both journeys run it
+through `scripts/journey-comparison.ts`. Give the journey's verifier a clean checkout of the
+candidate's first parent:
 
 ```sh
 RUNTIME_PROFILER_BIN=/path/to/runtime-profiler \
   MOONLIGHT_RUNTIME_PROFILE_BIN=/path/to/moonlight-runtime-profile \
   bun run verify:engine-mixed-layer-evidence -- --reference /path/to/parent-checkout
+# or verify:engine-temporal-evidence
 ```
 
-The verifier builds each revision's acceptance page once, with that revision's own
-dependencies and WASM package. It installs and builds the parent's when they are missing.
+The verifier builds each revision's page once, with that revision's own dependencies and WASM
+package. It installs and builds the parent's when they are missing.
 This revision's journey drives both builds, so both run one workload. It captures:
 
 - one browser trace per revision, strictly compared by `runtime-profiler compare-browser`;
-- two interleaved rounds (parent first, then candidate first) of the process scenario
-  `runtime-profiler-scenarios/mixed-layer-journey-v1.yaml`: one warmup and five measured
+- two interleaved rounds (parent first, then candidate first) of the journey's process
+  scenario (`runtime-profiler-scenarios/<journey>-v1.yaml`): one warmup and five measured
   journeys per revision, each its own Chromium launch.
 
 Moonlight evaluates each round with the Maps foundation policy: at least 5 samples, complete
-candidate execution and a runtime score of at least 75. `scripts/mixed-layer-evaluation.ts`
+candidate execution and a runtime score of at least 75. `scripts/journey-evaluation.ts`
 combines the evidence:
 
 - **Passed** needs every round passed, comparable browser evidence and the same workload
-  (scenario, phases, viewport, backend and observed picks).
+  (scenario, phases, viewport, backend and the journey's inputs: observed picks, or labelled
+  seeks and source replacements).
 - **Failed** means any round failed.
 - **Inconclusive** covers everything else.
 
 The command exits 0 only for a pass. It writes `evaluation.json`, and with `--report` a
 Moonlight-style report.
+
+To compare another journey, wrap its `run` in `runSiteJourney`
+(`scripts/browser-journey-support.ts`), add its process scenario over
+`scripts/run-browser-journey.mjs`, and describe it as a `JourneySpec`. The reference is always
+the parent revision; comparing against another implementation, such as MapLibre, is not
+supported by this runner yet.
 
 ## Heat/scalar journey evidence (#171)
 
@@ -302,9 +311,11 @@ Limits:
   Canvas fallback. WebGPU frame timing is not measured; on WebGPU the static regions are
   GPU-retained, and `e2e/maps-temporal-playback-journey.spec.ts` checks that time changes
   write no retained polygons there, without timing.
-- The idle phase is the same Map View paused, not a reference implementation. No reference or
-  parent revision runs this journey, so `evaluation.json` records comparison and Moonlight as
-  `unavailable`. This evidence is descriptive, not a Fast verdict.
+- The idle phase is the same Map View paused, not a reference implementation. Without
+  `--reference`, `evaluation.json` records the outcome as `unavailable`: that capture is
+  descriptive, not a Fast verdict. The
+  [parent comparison](#parent-comparison-the-170-and-172-fast-verdicts) renders one. It holds
+  only the candidate to the work contract above; the parent must be complete and comparable.
 - GPU memory, WASM linear memory, total browser memory and GPU completion time are unavailable.
 
 ## Camera transition journey evidence (#433)
