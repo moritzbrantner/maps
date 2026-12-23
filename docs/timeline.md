@@ -246,6 +246,12 @@ const frame = getGeoJsonTimelineSceneAtTime(collection, document, 750, {
 });
 ```
 
+Playing and scrubbing do not repeat the matching and overlap work of a transition: Maps
+keeps its plan while the source features, keyframes and transition options are equal by
+value, for as long as the `collection` object lives. Pass the same `collection` object for
+every sample. A `getPartId` callback has to be the same function each time, and pure. A
+feature whose keyframed transform changes during the transition is planned anew per sample.
+
 For repeated dense temporal GeoJSON playback, prefer
 `createTemporalGeoJsonPlaybackIndex(...)` so line and ring preparation can be
 reused across animation frames. Temporal geometry interpolation also accepts

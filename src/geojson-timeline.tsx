@@ -20,8 +20,8 @@ import {
 import { transformGeoJsonGeometry } from "./geojson-transform";
 
 import { joinClassNames } from "./map-display";
+import { retainedTransitionPlansOf } from "./geojson-transition-plans";
 import {
-  createGeoJsonTransitionPlan,
   interpolateGeoJsonTransitionPlan,
   type GeoJsonTransitionAlgorithm,
   type GeoJsonTransitionOptions,
@@ -411,8 +411,9 @@ export function getGeoJsonTimelineSceneAtTime<
   timeMs: number,
   options: GeoJsonTimelineSceneOptions<TProperties> = {},
 ): TemporalGeoJsonGeometryFeatureCollection<TProperties> {
+  retainedTransitionPlansOf(collection).retainTracks(document.tracks.map((track) => track.id));
   const outputFeatures = document.tracks.flatMap((track) =>
-    getGeoJsonTimelineTrackFeaturesAtTime(collection, track.items, timeMs, options),
+    getGeoJsonTimelineTrackFeaturesAtTime(collection, track.id, track.items, timeMs, options),
   );
 
   return {
@@ -425,6 +426,7 @@ function getGeoJsonTimelineTrackFeaturesAtTime<
   TProperties extends Record<string, unknown> = Record<string, unknown>,
 >(
   collection: TemporalGeoJsonGeometryFeatureCollection<TProperties>,
+  trackId: string,
   items: Array<
     TimelineEditorItem<GeoJsonTimelineItemData<TProperties>, GeoJsonTimelineTransformValues>
   >,
@@ -455,16 +457,12 @@ function getGeoJsonTimelineTrackFeaturesAtTime<
 
     return [
       ...interpolateGeoJsonTransitionPlan(
-        createGeoJsonTransitionPlan(
-          { features: previousFeatures, type: "FeatureCollection" },
-          { features: nextFeatures, type: "FeatureCollection" },
-          {
-            ...getTransitionOptionsWithoutDuration(transitionSpec),
-            algorithm:
-              transitionSpec.algorithm ??
-              getDefaultSceneTransitionAlgorithm(previousFeatures, nextFeatures),
-          },
-        ),
+        retainedTransitionPlansOf(collection).plan(trackId, previousFeatures, nextFeatures, {
+          ...getTransitionOptionsWithoutDuration(transitionSpec),
+          algorithm:
+            transitionSpec.algorithm ??
+            getDefaultSceneTransitionAlgorithm(previousFeatures, nextFeatures),
+        }),
         transition.progress,
       ).features,
     ];

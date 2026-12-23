@@ -1392,9 +1392,10 @@ function interpolatePlanFragment<TProperties extends Record<string, unknown>>(
         ...(fragment.partMatchStrategy === undefined
           ? {}
           : { partMatchStrategy: fragment.partMatchStrategy }),
-        sourceIds: fragment.sourceIds,
+        // Copies: a plan outlives the frames sampled from it.
+        sourceIds: [...fragment.sourceIds],
         ...(fragment.sourcePartPath === undefined ? {} : { sourcePartPath: fragment.sourcePartPath }),
-        targetIds: fragment.targetIds,
+        targetIds: [...fragment.targetIds],
         ...(fragment.targetPartPath === undefined ? {} : { targetPartPath: fragment.targetPartPath }),
         transitionKind: fragment.kind,
       },
