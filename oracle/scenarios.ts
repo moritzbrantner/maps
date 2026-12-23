@@ -683,14 +683,14 @@ const canvasAntialiasing = (flipMeanMax: number, flipP99Max: number): CanvasLane
   flipMeanMax,
   flipP99Max,
 });
-const CANVAS_PROJECTIVE = canvasGap(
+const CANVAS_PITCHED_OVERLAY = canvasGap(
   "image",
-  "Canvas shows seams between turned raster tiles and warps pitched ones in flat triangles",
+  "Canvas draws circles and strokes at their screen size under pitch, not scaled with distance",
 );
 const CANVAS_RELIEF = canvasGap("image", "Canvas draws no hillshade or terrain relief");
 const canvasLanes: Record<string, CanvasLane> = {
   "atlas-flows": canvasAntialiasing(0.037, 0.2),
-  bearing: { knownGaps: [CANVAS_PROJECTIVE] },
+  bearing: canvasAntialiasing(0.041, 0.22),
   "church-site-discovery": canvasAntialiasing(0.046, 0.21),
   clusters: canvasAntialiasing(0.034, 0.21),
   "fill-pattern": canvasAntialiasing(0.013, 0.1),
@@ -701,11 +701,12 @@ const canvasLanes: Record<string, CanvasLane> = {
   // The patterns are in phase; their texels are resampled along the line by Canvas's filter.
   "line-pattern": canvasAntialiasing(0.023, 0.27),
   "line-styles": canvasAntialiasing(0.01, 0.12),
-  pitch: { knownGaps: [CANVAS_PROJECTIVE] },
-  "steep-pitch": { knownGaps: [CANVAS_PROJECTIVE] },
-  "steep-pitch-horizon": { knownGaps: [CANVAS_PROJECTIVE] },
-  "steep-pitch-horizon-85": { knownGaps: [CANVAS_PROJECTIVE] },
-  "steep-pitch-sky": { knownGaps: [CANVAS_PROJECTIVE] },
+  pitch: { knownGaps: [CANVAS_PITCHED_OVERLAY] },
+  // Distant rows are filtered without the anisotropic mipmaps MapLibre and WebGPU sample.
+  "steep-pitch": canvasAntialiasing(0.03, 0.22),
+  "steep-pitch-horizon": canvasAntialiasing(0.033, 0.25),
+  "steep-pitch-horizon-85": canvasAntialiasing(0.026, 0.23),
+  "steep-pitch-sky": canvasAntialiasing(0.036, 0.24),
   "symbol-alignment": canvasAntialiasing(0.007, 0.08),
   "symbol-icon-lines": canvasAntialiasing(0.006, 0.08),
   "symbol-icons": canvasAntialiasing(0.01, 0.12),

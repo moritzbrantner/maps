@@ -7,6 +7,8 @@ import type {
 import {
   alignRasterPlacement,
   buildCanvasRasterTriangles,
+  expandConvexPolygon,
+  farPlaneScreenY,
   projectAffineTile,
   projectRasterLocalPoint,
 } from "./canvas-raster-projective";
@@ -108,6 +110,53 @@ describe("Canvas raster canonical camera consumption", () => {
     expect(corner(aligned).x - corner(PLACEMENT).x).toBeCloseTo(0.5, 9);
     expect(corner(aligned).y - corner(PLACEMENT).y).toBeCloseTo(0.5, 9);
     expect(alignRasterPlacement(PLACEMENT, IDENTITY_CAMERA)).toBe(PLACEMENT);
+  });
+
+  test("moves every edge of a piece outwards, whichever way it winds", () => {
+    const square = [
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+      { x: 10, y: 10 },
+      { x: 0, y: 10 },
+    ];
+    const rounded = (points: { x: number; y: number }[]) =>
+      points.map(({ x, y }) => [Math.round(x * 1e6) / 1e6, Math.round(y * 1e6) / 1e6]);
+    const grown = [
+      [-1, -1],
+      [11, -1],
+      [11, 11],
+      [-1, 11],
+    ];
+    expect(rounded(expandConvexPolygon(square, 1))).toEqual(grown);
+    expect(rounded(expandConvexPolygon([...square].reverse(), 1))).toEqual([...grown].reverse());
+    // A sliver near the horizon grows by a bounded amount.
+    const sliver = [
+      { x: 0, y: 0 },
+      { x: 1000, y: 0.01 },
+      { x: 1000, y: 0 },
+    ];
+    expandConvexPolygon(sliver, 1).forEach((point, index) => {
+      expect(Math.hypot(point.x - sliver[index]!.x, point.y - sliver[index]!.y)).toBeLessThan(4.01);
+    });
+  });
+
+  test("cuts the ground at the far plane and keeps the triangles that reach past it", () => {
+    // Depth grows with +y: clip w = 1 + y, clip z = 2 y, so the far plane is at y = 1.
+    const camera: MapsRasterRenderCamera = {
+      viewProjection: [
+        1, 0, 0, 0,
+        0, 1, 2, 1,
+        0, 0, 1, 0,
+        0, 0, 0, 1,
+      ],
+    };
+    const viewport = { height: 100, width: 200 };
+    expect(farPlaneScreenY(camera, viewport)).toBeCloseTo(25, 6);
+    expect(farPlaneScreenY(IDENTITY_CAMERA, viewport)).toBeNull();
+    expect(projectRasterLocalPoint(camera, viewport, 0, 1.5)).toBeNull();
+    expect(projectRasterLocalPoint(camera, viewport, 0, 1.5, true)).not.toBeNull();
+    const tile = { ...PLACEMENT, localNorth: 1.5, localSize: 1, localWest: 0 };
+    expect(buildCanvasRasterTriangles(256, 256, tile, camera, viewport, 1)).toHaveLength(2);
   });
 
   test("fails closed for geometry behind the homogeneous camera", () => {
