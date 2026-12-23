@@ -28,6 +28,7 @@ import {
 } from "./benchmark-model";
 import "./benchmarks.css";
 import { isDemoSupportedGeometry } from "./lib/geojson-features";
+import { REPOSITORY_URL } from "./repository";
 
 type BenchmarkId = "maps" | "canvas2d" | "leaflet" | "maplibre";
 
@@ -195,7 +196,7 @@ export function BenchmarksPage() {
           </a>
           <a href={pagesBase + "stats/"}>Stats</a>
           <a href={pagesBase + "evidence/"}>Evidence</a>
-          <a href="https://github.com/moritzbrantner/maps">Source</a>
+          <a href={REPOSITORY_URL}>Source</a>
         </nav>
       </header>
 

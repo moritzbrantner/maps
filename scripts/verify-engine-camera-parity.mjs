@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
+import { reservePort } from "./reserve-port.ts";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const mapLibrePackage = JSON.parse(
@@ -140,16 +141,18 @@ function compareValue(reference, candidate, path, stats) {
 
   run("bun", [viteEntry, "build"], tempRoot);
 
-  preview = spawn("bun", [viteEntry, "preview", "--host", "127.0.0.1", "--port", "4188", "--strictPort"], {
+  const port = await reservePort();
+  const previewUrl = `http://127.0.0.1:${port}/`;
+  preview = spawn("bun", [viteEntry, "preview", "--host", "127.0.0.1", "--port", String(port), "--strictPort"], {
     cwd: tempRoot,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  await waitForHttp("http://127.0.0.1:4188/");
+  await waitForHttp(previewUrl);
 
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
-    await page.goto("http://127.0.0.1:4188/");
+    await page.goto(previewUrl);
     const result = await page.evaluate(() => window.mapsEngineCameraEvidence);
 
     if (result.scenarioId !== "camera-world-pan-v1") {

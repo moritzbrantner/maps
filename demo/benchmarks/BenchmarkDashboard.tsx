@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 
+import { REPOSITORY_URL } from "../repository";
+
 type BenchmarkResult = {
   basemap: "raster" | "vector";
   engine: string;
@@ -94,9 +96,7 @@ export function BenchmarkDashboard() {
           <a href={`${import.meta.env.BASE_URL}engine/?view=inspector`}>engine inspector</a>.
         </p>
         <nav className="bench__links">
-          <a href="https://github.com/moritzbrantner/maps/blob/main/scripts/benchmark-interactions.mjs">
-            Methodology
-          </a>
+          <a href={`${REPOSITORY_URL}/blob/main/scripts/benchmark-interactions.mjs`}>Methodology</a>
         </nav>
       </header>
 
@@ -206,9 +206,7 @@ function LatestRun({
           {run.revision ? (
             <>
               {" · "}
-              <a href={`https://github.com/moritzbrantner/maps/commit/${run.revision}`}>
-                {run.revision.slice(0, 7)}
-              </a>
+              <a href={`${REPOSITORY_URL}/commit/${run.revision}`}>{run.revision.slice(0, 7)}</a>
             </>
           ) : null}
           {` · ${run.environment.browser} · ${run.gpu} · ${run.repeats} repeats`}

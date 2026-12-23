@@ -1,102 +1,76 @@
-# Agent Development Contract
+# Agent guide
 
-## Product intent
+Maps is a React map library with its own Rust/WASM map engine. Use the vocabulary in
+[`CONTEXT.md`](CONTEXT.md) for tests and public names.
 
-- Read [the Maps Decision Atlas](docs/DECISION-ATLAS.md) before making consequential Maps product/user-experience choices. Its semantic leaves are only Decisions and Questions; preserve stable IDs and historical answers/supersessions. Its entries express intent, not implementation completion. For a new owner-approved `/steer` answer, update the reviewable Atlas PR and reconcile bounded implementation issues; never silently merge intent.
-- Maps owns reusable map-domain semantics, Map View, Map Layer, Map-Scoped Timeline, and selection/viewer controls. Historical datasets, scholarly claims, episodic interpretation and translations belong to consuming applications such as `interactive-videos`; do not duplicate them as Maps product authority. Preserve ADR 0005's explicitly illustrative, post-1816 demo-data policy.
+## Read before you change
 
-This repository uses red/green development, but substantial engine work is organized around durable subsystem foundations rather than a micro-slice treadmill. Keep iterations testable and reviewable while ensuring each implementation body connects to a coherent runtime/evidence outcome.
+| Change | Owner of the rules |
+| --- | --- |
+| Product or viewer behavior with consequences for users | [Maps Decision Atlas](docs/DECISION-ATLAS.md) |
+| Camera, projection, tiles, sources, rendering, vector tiles, styles, cartography, evidence infrastructure | [Engine roadmap](docs/engine-roadmap.md) and [ADR 0006](docs/adr/0006-build-first-party-rust-wasm-map-engine.md) |
+| A new subsystem or helper layer, 3D math, assets, anything another repository may already own | The seam check in [ADR 0007](docs/adr/0007-compose-shared-lower-level-foundations.md) |
+| Scenarios, profiling, benchmark claims | [Scenarios](docs/engine-scenarios.md) and [evidence](docs/engine-evidence.md) |
+| A first-party engine feature | [Completion protocol](docs/feature-completion.md): `Developed → Correct → Fast`, in that order |
+| Browser runtime, React lifecycle, native layer invalidation | [Browser runtime ownership](docs/browser-runtime-ownership.md) |
 
-## First-party engine program
+## Where things go
 
-Read `docs/engine-roadmap.md` before changing camera, projection, tiles/sources, rendering, vector-tile/style, cartography, or engine evidence infrastructure. ADR 0006 records the first-party Maps decision. ADR 0007 records how that decision composes existing lower-level workspace foundations. `docs/engine-scenarios.md` and `docs/engine-evidence.md` define the shared evidence model.
+- `crates/maps-core`: map semantics in Rust. Camera, projection, tile scheduling and cache policy,
+  vector tiles, style evaluation, label placement. Geographic state stays `f64`.
+- `crates/maps-wasm`: transport to JavaScript and the wgpu pixel backend. It holds no map semantics.
+- `src/`: browser host, React components and data helpers. React owns composition and lifecycle,
+  never per-frame geographic computation. `src/entries/` holds the public entry points;
+  `@moritzbrantner/maps/core` stays data-only and server-safe.
+- `demo/`, `demo-reference/`: Pages showcase and acceptance pages. Not part of the package.
+- `e2e/`: browser suite against the dev server. `e2e-hosted/`: suite against a Pages build.
+  `oracle/`: pixel and input comparison with MapLibre.
+- `scripts/`: builds, budgets and evidence capture.
 
-For this program:
+## Boundaries
 
-- roadmap units represent durable subsystem ownership, not the smallest mergeable edit;
-- keep one semantic authority per concern across Rust, TypeScript and renderers;
-- Rust owns map-domain results; React owns composition/lifecycle; Canvas/WebGPU own pixels/picking;
-- keep `@moritzbrantner/maps/core` server-safe/data-only;
-- MapLibre/Leaflet are reference/fallback implementations at explicit edges, not permanent architectural owners;
-- `runtime-profiler` captures immutable runtime evidence and Moonlight owns baseline/candidate evaluation policy;
-- missing/incomparable required evidence is unavailable/inconclusive, never green;
-- authority transfer requires representative parity/evidence and convergence/removal of the superseded path.
-- every first-party feature follows `Developed → Correct → Fast`; do not optimize unresolved semantics, and do not call a feature complete until all three gates pass; see `docs/feature-completion.md`.
+- One semantic authority per concern. Rust decides map-domain results; Canvas and WebGPU only turn
+  them into pixels and picks. The wgpu backend may own its device, pipelines, textures, picking and
+  recovery, but must not become a general renderer, a scene engine or a second camera.
+- MapLibre and Leaflet are reference and fallback implementations at explicit edges. Authority moves
+  only with representative parity evidence, and the replaced path is removed with it.
+- Classify new shared work with ADR 0007's seam check first. Do not add a Maps-local general `Vec3`,
+  `Mat4`, perspective camera, scene graph or transform hierarchy; extend `3d-lab` for math that is
+  really 3D, and keep flat-map camera and render planning here. Shared `f32` primitives are allowed
+  only after Maps has rebased into a local frame.
+- `geo-analysis` owns generic geometry, `asset-tooling` generated assets and their provenance.
+  `2d-lab` is a source of findings, never a runtime contract or an owner of map semantics.
+- `runtime-profiler` captures evidence and Moonlight judges it. Missing or incomparable evidence is
+  inconclusive, never green.
+- Historical datasets, scholarly claims, narration and translations belong to consuming applications
+  such as `interactive-videos`. Demo history data stays illustrative and post-1816, as
+  [ADR 0005](docs/adr/0005-use-illustrative-history-demo-data.md) decides.
+- In the Decision Atlas, only Decisions and Questions carry meaning, and they express intent, not
+  completed work. Keep IDs, answers and supersessions. Record a new owner-approved `/steer` answer in
+  a reviewable Atlas PR, reconcile its implementation issues, and never merge intent silently.
 
-### Foundation seam check
+## How to work
 
-Before adding a new engine subsystem or generic helper layer, classify the work before implementation:
+- Start each behavior or invariant with the narrowest failing test or evidence, make it pass within
+  the ownership boundaries, and refactor only while green.
+- Finish a subsystem outcome that is useful by itself; one green helper is not a stopping point. Small
+  PRs are fine for review, chains of unused scaffolding are not. Do not write a batch of unrelated
+  failing tests first.
+- Test through public exports, rendered components, documented helpers or stable engine contracts. Do
+  not mock internal collaborators to observe implementation details.
+- Snapshot changes are intentional: review the visual diff, then run `bun run test:browser:update`.
+- Public exports, types, CSS and WASM exports are consumed by other repositories at pinned commits.
+  Change them deliberately, together with `api-surface.json` and `CHANGELOG.md`.
 
-1. **Map semantic** — implement it in Maps and keep Maps authoritative.
-2. **Existing generic foundation** — consume it through a narrow adapter instead of duplicating it locally.
-3. **Missing generic primitive with multiple real consumers** — improve or extract the shared foundation before adding a Maps-private substitute.
-4. **Maps-specific renderer/backend detail** — keep it local, but do not let it acquire semantic authority.
-5. **Speculative reuse only** — keep it local and narrow until there is a concrete second consumer; do not create a framework for hypothetical reuse.
+## Commands
 
-For genuinely 3D camera/spatial work, 2D rendering experiments, asset-pipeline work, or cross-project infrastructure, inspect the relevant existing repositories before creating local equivalents. In particular:
+| When | Command |
+| --- | --- |
+| One test file, or tests related to a source file | `bun run test:tdd:run -- src/x.test.ts`, `bun run test:tdd:related -- src/x.ts` |
+| Before handing work back | `bun run verify:agent` |
+| Rust or WASM changes | `bun run verify:rust` |
+| Map View rendering, Map UI, MapLibre, pointer input, demo | `bun run build:wasm`, then `bun run test:browser:smoke` |
+| Release-facing changes | `bun run verify:fast` |
 
-- use `moenarch-geo-core` / `geo-analysis` for generic geospatial geometry and algorithms while Maps retains map-product semantics;
-- reuse or deliberately extend the `3d-lab` Rust foundations (`three-d-core`, `three-d-animation`, `three-d-camera`, `three-d-spatial`) only for genuinely 3D vectors, transforms, view/projection math and spatial interoperability after Maps has established its own numerically safe local render frame; do not route ordinary flat-map camera/projection or 2D renderer ownership through `3d-lab`;
-- use `asset-tooling` for reproducible generated/static asset production and provenance rather than creating a Maps-specific asset pipeline;
-- treat `2d-lab` as a Rust/WASM 2D rendering decision lab: consume benchmark findings, backend experiments and small proven techniques, not its `BenchmarkWorkload`/display-list model as a Maps runtime contract. Any representative Maps adapter into the lab is disposable or Maps-owned; `2d-lab` must not own geographic camera, tile, style, label, interaction or map render-planning semantics.
-
-Do not add a Maps-local general-purpose `Vec3`, `Mat4`, perspective-camera abstraction, scene graph, transform hierarchy or equivalent merely to finish a genuinely 3D map slice when the generic primitive already exists elsewhere. Flat-map camera/projection and map-specific render planning remain Maps concerns; sharing is not a goal by itself. If a genuinely 3D shared primitive is almost suitable, improve the shared boundary and keep only a narrow Maps adapter.
-
-Precision remains a Maps concern at the geographic boundary. Longitude/latitude, Mercator/world calculations and other authoritative geographic state keep the precision required by Maps. Shared `f32` camera/matrix primitives are suitable only after Maps has converted to a numerically safe local render frame; they must not replace authoritative `f64` geographic state.
-
-The Maps wgpu backend may own its surface/device/queue, map-specific pipelines, tile textures, GPU picking and fallback/recovery behavior. Do not turn it into a generic renderer, scene engine or second camera authority. Extract common GPU infrastructure only when a concrete second consumer demonstrates a stable correctness contract rather than merely similar boilerplate.
-
-A small PR is acceptable when needed for safe review, but avoid chains of unused scaffolding whose only value depends on many future micro-slices. Milestone progress is measured by integrated subsystem outcomes and exit criteria.
-
-## Project Vocabulary
-
-Read `CONTEXT.md` before naming tests or public interfaces. Use the map library
-terms there: Map View, Map Layer, Convenience Map, Native Map Data, GeoJSON
-Source, Map Feature, GeoJSON Feature, Flat Map, Globe Map, GeoJSON Editor,
-Map-Scoped Timeline, and Map UI.
-
-## TDD Loop
-
-Start each behavior or subsystem invariant with the narrowest failing test or evidence, make it pass without violating the subsystem ownership contract, and refactor only while green. Stay with the current foundation until it has independently useful acceptance value; one green helper is not a stopping point.
-
-```bash
-bun run test:tdd:run -- src/example.test.ts    # one test file
-bun run test:tdd:related -- src/example.ts     # tests related to a source file
-bun run test:tdd -- src/example.test.ts        # watch mode
-```
-
-## Agent Verification
-
-Before handing work back, run:
-
-```sh
-bun run verify:agent
-```
-
-This is the default agent gate: TypeScript, lint/static repository checks, and
-the unit/integration Vitest suite with an agent-friendly reporter.
-
-Run browser smoke tests when the change affects Map View rendering, Map UI,
-MapLibre integration, pointer interactions, or demo behavior:
-
-```sh
-bun run test:browser:smoke
-```
-
-Run full package validation for release-facing changes:
-
-```sh
-bun run verify:fast
-```
-
-Run `bun run verify:rust` for Rust/WASM engine work and the canonical scenario verification once declared by the package scripts.
-
-## Test Shape
-
-Prefer integration-style tests that exercise real code through public exports,
-rendered components, documented helpers, or stable engine contracts. Do not mock internal collaborators just to observe implementation details.
-
-Avoid horizontal speculative rewrites. Do not write a batch of disconnected failing tests and then fill in production code afterward. Tests should advance a coherent current foundation and its representative end-to-end evidence.
-
-Snapshot changes must be intentional. Use `bun run test:browser:update` only
-after reviewing the visual diff.
+Browser suites start their own server on a fixed port; `MAPS_TEST_PORT` moves it. Setup, budgets,
+baselines and the release flow are in [`CONTRIBUTING.md`](CONTRIBUTING.md).

@@ -42,6 +42,7 @@ import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Page } from "@playwright/test";
 import { createServer } from "vite";
 
+import { browserTestPort } from "../e2e/helpers/test-port.ts";
 import { WEBGPU_SWIFTSHADER_ARGS } from "../e2e/helpers/webgpu-args.ts";
 import { renderReport } from "./report.ts";
 import {
@@ -139,16 +140,17 @@ const GPU_ARGS = [
 const UNTHROTTLED_ARGS = ["--disable-gpu-vsync", "--disable-frame-rate-limit"];
 
 mkdirSync(outDir, { recursive: true });
+const port = browserTestPort(5191);
 const server = await createServer({
   configFile: path.join(root, "vite.config.ts"),
   logLevel: "error",
   optimizeDeps: { entries: ["oracle/index.html"] },
   root,
   // Bun's isolated installs link packages (and MapLibre's worker) from outside the root.
-  server: { fs: { strict: false }, host: "127.0.0.1", port: 5191, strictPort: true },
+  server: { fs: { strict: false }, host: "127.0.0.1", port, strictPort: true },
 });
 await server.listen();
-const baseUrl = "http://127.0.0.1:5191";
+const baseUrl = `http://127.0.0.1:${port}`;
 
 const images = await chromium.launch({ args: WEBGPU_SWIFTSHADER_ARGS });
 let timer: Browser | null = null;

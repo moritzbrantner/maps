@@ -7,6 +7,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page } from "playwright";
 
+import { reservePort } from "./reserve-port.ts";
+
 const IMPLEMENTATIONS = new Set(["candidate", "reference"]);
 const PROFILE_ITERATIONS = 12;
 const VITE_BUILD_TIMEOUT_MS = 15_000;
@@ -304,29 +306,4 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: str
 
 function delay(milliseconds: number) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
-}
-
-async function reservePort(): Promise<number> {
-  const net = await import("node:net");
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.unref();
-    server.on("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      if (!address || typeof address === "string") {
-        server.close();
-        reject(new Error("failed to reserve a runtime profile port"));
-        return;
-      }
-      const { port } = address;
-      server.close((error) => {
-        if (error) {
-          reject(error);
-        } else {
-          resolve(port);
-        }
-      });
-    });
-  });
 }

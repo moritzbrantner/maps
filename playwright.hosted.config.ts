@@ -1,6 +1,9 @@
 import { defineConfig, devices } from "@playwright/test";
 
+import { browserTestPort } from "./e2e/helpers/test-port";
 import { WEBGPU_SWIFTSHADER_ARGS } from "./e2e/helpers/webgpu-args";
+
+const port = browserTestPort(5182);
 
 export default defineConfig({
   outputDir: "test-results-hosted",
@@ -25,14 +28,14 @@ export default defineConfig({
   testMatch: "**/*.spec.ts",
   timeout: 60_000,
   use: {
-    baseURL: "http://127.0.0.1:5182",
+    baseURL: `http://127.0.0.1:${port}`,
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
     video: "retain-on-failure",
   },
   webServer: {
-    command: "bunx --bun vite preview --host 127.0.0.1 --port 5182 --strictPort --base /maps/",
+    command: `bunx --bun vite preview --host 127.0.0.1 --port ${port} --strictPort --base /maps/`,
     reuseExistingServer: false,
-    url: "http://127.0.0.1:5182/maps/",
+    url: `http://127.0.0.1:${port}/maps/`,
   },
 });

@@ -1,6 +1,9 @@
 import { defineConfig, devices } from "@playwright/test";
 
+import { browserTestPort } from "./e2e/helpers/test-port";
 import { WEBGPU_SWIFTSHADER_ARGS } from "./e2e/helpers/webgpu-args";
+
+const port = browserTestPort(5181);
 
 export default defineConfig({
   expect: {
@@ -44,14 +47,14 @@ export default defineConfig({
   // still reported as flaky, so instability stays visible without failing the whole run.
   retries: process.env.CI ? 2 : 0,
   use: {
-    baseURL: "http://127.0.0.1:5181",
+    baseURL: `http://127.0.0.1:${port}`,
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
     video: "retain-on-failure",
   },
   webServer: {
-    command: "VITE_MAPS_WASM_SHOWCASE=1 bun run dev -- --host 127.0.0.1 --port 5181",
+    command: `VITE_MAPS_WASM_SHOWCASE=1 bun run dev -- --host 127.0.0.1 --port ${port} --strictPort`,
     reuseExistingServer: false,
-    url: "http://127.0.0.1:5181",
+    url: `http://127.0.0.1:${port}`,
   },
 });

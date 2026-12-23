@@ -1,6 +1,7 @@
 import { useSyncExternalStore, type ReactNode } from "react";
 
 import { RendererComparison } from "./RendererComparison";
+import { REPOSITORY_URL } from "./repository";
 import { getRustRuntimeStatus, subscribeRustRuntimeStatus } from "./rust-runtime-status";
 
 export function ShowcaseShell({ children }: { children: ReactNode }) {
@@ -31,7 +32,7 @@ export function ShowcaseShell({ children }: { children: ReactNode }) {
             <a href={`${pagesBase}benchmarks/`}>Benchmarks</a>
             <a href={`${pagesBase}stats/`}>Stats</a>
             <a href={`${pagesBase}evidence/`}>Evidence</a>
-            <a href="https://github.com/moritzbrantner/maps">Source</a>
+            <a href={REPOSITORY_URL}>Source</a>
           </nav>
         </div>
 

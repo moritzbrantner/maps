@@ -19,7 +19,7 @@ async function openBackendPage(
 
   const browser = await chromium.launch({ args: WEBGPU_SWIFTSHADER_ARGS });
   const page = await browser.newPage({
-    baseURL: baseURL ?? "http://127.0.0.1:5181",
+    baseURL,
     viewport: { height: 1000, width: 1440 },
   });
   return { page, close: () => browser.close() };

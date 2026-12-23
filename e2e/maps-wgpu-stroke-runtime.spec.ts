@@ -57,7 +57,7 @@ test("Maps wgpu keeps mixed point and flow geometry on the first-party GPU path 
     const url = new URL(
       // Keep the unrelated comparison map below this fixture off live data.
       "/demo-reference/?e2e=1&acceptance=maps-runtime-raster-fetch",
-      baseURL ?? "http://127.0.0.1:5181",
+      baseURL,
     );
     await page.goto(url.toString());
 
@@ -104,7 +104,7 @@ test("Maps wgpu accepts the existing projected GeoJSON polygon frame @smoke", as
   const page = await browser.newPage();
 
   try {
-    const url = new URL("/demo-reference/?e2e=1&acceptance=maps-runtime", baseURL ?? "http://127.0.0.1:5181");
+    const url = new URL("/demo-reference/?e2e=1&acceptance=maps-runtime", baseURL);
     await page.goto(url.toString());
 
     const map = page.getByLabel("Maps Rust runtime acceptance");
@@ -150,7 +150,7 @@ test("Pages first-party engine decodes Shortbread vector tiles into wgpu linewor
   });
 
   try {
-    const url = new URL("/demo-reference/?e2e=1&vectorTiles=fixture", baseURL ?? "http://127.0.0.1:5181");
+    const url = new URL("/demo-reference/?e2e=1&vectorTiles=fixture", baseURL);
     await page.goto(url.toString());
 
     const comparison = page.getByTestId("renderer-comparison");
@@ -360,7 +360,7 @@ test("WebGPU Shortbread fills preserve island holes and application painter orde
 
   try {
     await page.goto(
-      new URL("/demo-reference/?e2e=1&vectorTiles=fixture", baseURL ?? "http://127.0.0.1:5181").toString(),
+      new URL("/demo-reference/?e2e=1&vectorTiles=fixture", baseURL).toString(),
     );
     const comparison = page.getByTestId("renderer-comparison");
     const map = comparison.getByLabel("Renderer parity map");

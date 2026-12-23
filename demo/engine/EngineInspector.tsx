@@ -27,6 +27,7 @@ import {
   useShortbreadBasemap,
   type ShortbreadFeatureProperties,
 } from "../ShortbreadBasemapLayer";
+import { REPOSITORY_URL } from "../repository";
 
 type InspectorController = MapSurfaceController &
   Pick<
@@ -213,7 +214,7 @@ export function EngineInspector() {
             <a href={import.meta.env.BASE_URL}>Engine</a>
             <a href={`${import.meta.env.BASE_URL}engine/`}>Standalone</a>
             <a href={`${import.meta.env.BASE_URL}benchmarks/`}>Benchmarks</a>
-            <a href="https://github.com/moritzbrantner/maps/issues/167">#167</a>
+            <a href={`${REPOSITORY_URL}/issues/167`}>#167</a>
           </nav>
         </header>
 

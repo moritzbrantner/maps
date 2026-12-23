@@ -5,10 +5,7 @@ import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { atlasReleaseIndex } from "../demo/atlas-source";
-
-const RELEASE_URL =
-  "https://github.com/moritzbrantner/asset-tooling/releases/download/maps-shortbread";
+import { ATLAS_RELEASE_URL, atlasReleaseIndex } from "../demo/atlas-source";
 
 export function verifyAtlasArchive(bytes: Uint8Array, sha256: string, length: number): void {
   if (bytes.byteLength !== length) {
@@ -21,7 +18,7 @@ export function verifyAtlasArchive(bytes: Uint8Array, sha256: string, length: nu
 }
 
 async function download(name: string): Promise<Uint8Array> {
-  const response = await fetch(`${RELEASE_URL}/${name}`, { signal: AbortSignal.timeout(90_000) });
+  const response = await fetch(`${ATLAS_RELEASE_URL}/${name}`, { signal: AbortSignal.timeout(90_000) });
   if (!response.ok) {
     throw new Error(`Asset Tooling published file ${name}: HTTP ${response.status}`);
   }
