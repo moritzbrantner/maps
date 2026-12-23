@@ -1650,10 +1650,8 @@ const province = (id: string, color: string, points: LngLat[]) => ({
  * half-transparent hatched frame with a hole over the Bernese Oberland.
  */
 const TERRAIN_TOWNS: MapPoint[] = [
-  { id: "bern", label: "Bern", latitude: 46.95, longitude: 7.45 },
-  { id: "chur", label: "Chur", latitude: 46.85, longitude: 9.53 },
+  { id: "andermatt", label: "Andermatt", latitude: 46.64, longitude: 8.59 },
   { id: "luzern", label: "Luzern", latitude: 47.05, longitude: 8.31 },
-  { id: "sion", label: "Sion", latitude: 46.23, longitude: 7.36 },
   { id: "zuerich", label: "Zürich", latitude: 47.37, longitude: 8.55 },
 ];
 

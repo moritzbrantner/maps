@@ -702,9 +702,10 @@ export const scenarios: Scenario[] = [
     steps: [
       { at: [8.86, 46.83], kind: "hover", label: "hover the hexagon just inside its southern corner" },
       { at: [8.86, 46.81], kind: "hover", label: "leave it just outside" },
-      { at: [7.45, 46.95], kind: "click", label: "select Bern" },
+      { at: [8.31, 47.05], kind: "click", label: "select Luzern" },
       { at: [8.55, 47.37], kind: "hover", label: "hover Zürich" },
-      { at: [9.53, 46.85], kind: "click", label: "select Chur" },
+      { at: [7.94, 46.76], kind: "click", label: "select the frame just outside its hole" },
+      { at: [7.96, 46.76], kind: "hover", label: "hover just inside the hole" },
     ],
   },
 ];
