@@ -40,6 +40,14 @@
   light the WebGPU backend draws. Rust plans the `raster-dem` tiles as for WebGPU and shades
   them on the CPU, a few per frame; while the map turns, light anchored to the viewport stays
   as it was until the camera rests. A style's 3D `terrain` stays flat on Canvas.
+- Map layers lie on 3D terrain on `flatRuntime="maps"` with WebGPU (#352). The Tileset basemap,
+  `tilesetLayers` fills and lines (dashes and patterns included) and GeoJSON polygons and lines
+  are draped over the ground as in MapLibre; they used to lie on a flat plane. While the camera
+  zooms, draped lines keep their width until it rests. Terrain also picks its tiles as MapLibre
+  does, at several zooms and with raised ground in view. Circles, labels, projected and Canvas
+  layers stay on the flat plane.
+- A loaded vector tile replaces its parent (#352). After zooming in across a tile zoom the
+  parent stayed underneath, so edges came out heavier and dashes overlapped.
 - `flatRuntime="maps"` follows MapLibre 6.23 (#533), which the package now uses. A style's
   `sky` also draws fog over the ground: `fog-color`, `fog-ground-blend` and
   `horizon-fog-blend` are read as MapLibre does, fading in between 60° and 70° of pitch. A
