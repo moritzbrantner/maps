@@ -12,17 +12,21 @@ use maps_core::terrain::{
     ReliefStyle, TILE_EXTENT, TerrainCamera, TerrainTransform, light_rotation, terrain_tile_matrix,
     tile_latitudes,
 };
-use maps_core::{TileId, WorldCoordinate, project_web_mercator, unproject_web_mercator};
+use maps_core::{FogPass, TileId, WorldCoordinate, project_web_mercator, unproject_web_mercator};
 use web_sys::ImageBitmap;
 
 use crate::retained_frame::LocalFrame;
 use crate::terrain_drape::{overlaps, relative_square, terrain_tile_frame};
 use crate::wgpu_base_map::STENCIL_FORMAT;
+use crate::wgpu_geometry::fog_paint;
 use crate::wgpu_mipmaps::{MipmapGenerator, mip_level_count};
 
 const PREPARE_SHADER: &str = include_str!("shaders/hillshade_prepare.wgsl");
 const HILLSHADE_SHADER: &str = include_str!("shaders/hillshade.wgsl");
-const TERRAIN_SHADER: &str = include_str!("shaders/terrain.wgsl");
+const TERRAIN_SHADER: &str = concat!(
+    include_str!("shaders/fog_color.wgsl"),
+    include_str!("shaders/terrain.wgsl")
+);
 
 /// Dynamic uniform slot: at least WebGPU's 256-byte offset alignment and the hillshade block.
 const SLOT: u64 = 512;
@@ -790,6 +794,7 @@ impl ReliefGpu {
         surface: (u32, u32),
         margin: f64,
         drape: &Drape<'_>,
+        fog: Option<&FogPass>,
     ) -> ReliefDraws {
         let (Some(camera), Some(frame)) = (self.camera, self.frame.take()) else {
             return ReliefDraws::default();
@@ -866,6 +871,10 @@ impl ReliefGpu {
                         0.0,
                     ]
                     .map(|v| v as f32),
+                );
+                values.extend(fog_paint(fog));
+                values.extend(
+                    [transform.camera_to_sea_level, transform.far_z, 0.0, 0.0].map(|v| v as f32),
                 );
                 if let Some(offset) = slots.push(&values) {
                     draws.terrain.push((offset, tile, dem));

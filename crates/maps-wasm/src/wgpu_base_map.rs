@@ -2272,7 +2272,7 @@ impl MapsWgpuBaseMapRenderer {
             draw_calls += drawn;
         }
         // MapLibre draws the fog once, after the last draped layer. This one is for flat ground;
-        // fog on terrain is #352.
+        // terrain is drawn with its own.
         let fog = self.frame_fog.filter(|_| !terrain);
         if let Some(fog) = &fog {
             self.sky
@@ -2533,6 +2533,7 @@ impl MapsWgpuBaseMapRenderer {
                 shapes: !retained_frames.is_empty(),
                 moving,
             },
+            self.frame_fog.as_ref(),
         );
         if relief.targets.is_empty() {
             return relief;

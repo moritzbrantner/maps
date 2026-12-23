@@ -2884,6 +2884,20 @@ pub(super) fn sky_uniform_bytes(
 
 pub(super) const FOG_UNIFORM_BYTES: usize = 64;
 
+/// `FogPaint` of `fog_color.wgsl`: fog and horizon color, ground blend, horizon blend and opacity;
+/// all zero, which draws nothing, without fog.
+pub(super) fn fog_paint(fog: Option<&FogPass>) -> [f32; 12] {
+    let mut values = [0.0_f32; 12];
+    if let Some(fog) = fog {
+        values[0..4].copy_from_slice(&fog.fog_color);
+        values[4..8].copy_from_slice(&fog.horizon_color);
+        values[8] = fog.ground_blend as f32;
+        values[9] = fog.horizon_blend as f32;
+        values[10] = fog.opacity as f32;
+    }
+    values
+}
+
 /// The `Fog` uniform: a frame's fog in physical pixels of the render surface.
 pub(super) fn fog_uniform_bytes(
     fog: &FogPass,
@@ -2891,13 +2905,9 @@ pub(super) fn fog_uniform_bytes(
     pixel_ratio: f64,
 ) -> [u8; FOG_UNIFORM_BYTES] {
     let mut values = [0.0_f32; FOG_UNIFORM_BYTES / 4];
-    values[0..4].copy_from_slice(&fog.fog_color);
-    values[4..8].copy_from_slice(&fog.horizon_color);
-    values[8] = ((fog.center_y + margin) * pixel_ratio) as f32;
-    values[9] = ((fog.far_y + margin) * pixel_ratio) as f32;
-    values[10] = fog.ground_blend as f32;
-    values[11] = fog.horizon_blend as f32;
-    values[12] = fog.opacity as f32;
+    values[..12].copy_from_slice(&fog_paint(Some(fog)));
+    values[12] = ((fog.center_y + margin) * pixel_ratio) as f32;
+    values[13] = ((fog.far_y + margin) * pixel_ratio) as f32;
     let mut bytes = [0_u8; FOG_UNIFORM_BYTES];
     for (target, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(values) {
         target.copy_from_slice(&value.to_le_bytes());
@@ -3014,7 +3024,8 @@ mod sky_uniform_tests {
             .map(|chunk| f32::from_le_bytes(*chunk))
             .collect();
         assert_eq!(&values[..8], &[0.1, 0.2, 0.3, 1.0, 0.5, 0.6, 0.7, 1.0]);
-        assert_eq!(&values[8..13], &[500.0, 140.0, 0.5, 0.8, 1.0]);
+        assert_eq!(&values[8..14], &[0.5, 0.8, 1.0, 0.0, 500.0, 140.0]);
+        assert_eq!(fog_paint(None), [0.0; 12]);
     }
 
     #[test]

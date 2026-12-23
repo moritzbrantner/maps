@@ -1060,6 +1060,18 @@ function referenceStyle(name: string) {
       return reliefStyle(false);
     case "hillshade-terrain":
       return reliefStyle(true);
+    case "terrain-fog":
+      return {
+        ...reliefStyle(true),
+        sky: {
+          "fog-color": "#c9b8d8",
+          "fog-ground-blend": 0.2,
+          "horizon-color": "#f6e7c1",
+          "horizon-fog-blend": 0.6,
+          "sky-color": "#3a7bd5",
+          "sky-horizon-blend": 0.6,
+        },
+      };
     case "symbols": {
       const style = vectorStyle();
       style.layers.push(...SYMBOL_LAYERS);
@@ -1456,6 +1468,7 @@ function renderScenario(name: string): (context: LayerContext) => ReactNode {
     case "tileset-lines":
     case "terrain-symbols":
     case "terrain-gestures":
+    case "terrain-fog":
     case "hillshade":
     case "hillshade-terrain":
     case "background-only-translucent":

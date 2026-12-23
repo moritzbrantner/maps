@@ -668,6 +668,16 @@ export const scenarios: Scenario[] = [
     steps: [],
   },
   {
+    basemap: "style",
+    camera: { bearing: 20, center: [9.0, 47.2], pitch: 72, zoom: 9 },
+    capability: "the style's fog and sky over 3D terrain at a steep pitch",
+    knownGaps: [FRAME_TIME_GAP],
+    name: "terrain-fog",
+    origin: "Terrain fog (#352), after fog over flat ground (#533)",
+    size: MAP_SIZE,
+    steps: [],
+  },
+  {
     basemap: "vector",
     camera: { bearing: 20, center: [8.4, 46.75], pitch: 55, zoom: 8.4 },
     capability:
@@ -756,6 +766,7 @@ const canvasLanes: Record<string, CanvasLane> = {
   hillshade: canvasAntialiasing(0.021, 0.05),
   "hillshade-terrain": { knownGaps: [CANVAS_TERRAIN] },
   "terrain-drape": { knownGaps: [CANVAS_TERRAIN] },
+  "terrain-fog": { knownGaps: [CANVAS_TERRAIN] },
   "terrain-symbols": { knownGaps: [CANVAS_TERRAIN] },
   "terrain-gestures": {
     knownGaps: [

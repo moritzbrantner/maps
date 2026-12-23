@@ -43,6 +43,8 @@ pub struct TerrainTransform {
     pub world_size: f64,
     pub pixel_per_meter: f64,
     pub camera_to_center_distance: f64,
+    /// Along the view, in CSS px: where the center ray meets sea level (`cameraToSeaLevelDistance`).
+    pub camera_to_sea_level: f64,
     /// Center in world pixels.
     pub center_x: f64,
     pub center_y: f64,
@@ -151,6 +153,7 @@ impl TerrainTransform {
             world_size,
             pixel_per_meter,
             camera_to_center_distance,
+            camera_to_sea_level,
             center_x,
             center_y,
             near_z,
