@@ -15,6 +15,7 @@ import {
 import { decodeShortbreadTilePixels } from "./vector-tile-wasm";
 import { isMapsWebGpuAvailable, preferMapsWasmRendererModule } from "./aggregation-wasm";
 import {
+  drawPitchedShortbreadTile,
   drawShortbreadTile,
   needsShortbreadBitmaps,
   paintShortbreadTile,
@@ -2878,7 +2879,7 @@ function drawCanvasFrame(
     if (viewportOnly && placement.visible === false) continue;
     const image = images.get(placement.tile.key);
     if (!image) continue;
-    // A decoded basemap tile draws its geometry; warped and fading tiles use its bitmap.
+    // A decoded basemap tile draws its geometry; a fading one uses its bitmap.
     const vectorTile =
       !bitmapsOnly && (placement.opacity ?? 1) === 1 ? basemap.tile(placement.tile.key) : null;
     const corners =
@@ -2887,8 +2888,17 @@ function drawCanvasFrame(
         : null;
     if (
       vectorTile &&
-      corners &&
-      drawShortbreadTile(context, vectorTile, corners, ratio, basemap.style)
+      (corners
+        ? drawShortbreadTile(context, vectorTile, corners, ratio, basemap.style)
+        : drawPitchedShortbreadTile(
+            context,
+            vectorTile,
+            placement,
+            frame.renderCamera,
+            viewport,
+            ratio,
+            basemap.style,
+          ))
     ) {
       drawnTiles += 1;
       continue;

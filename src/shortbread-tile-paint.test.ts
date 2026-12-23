@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { drawShortbreadTile, needsShortbreadBitmaps, paintShortbreadTile } from "./shortbread-tile-paint";
+import {
+  drawPitchedShortbreadTile,
+  drawShortbreadTile,
+  needsShortbreadBitmaps,
+  paintShortbreadTile,
+} from "./shortbread-tile-paint";
 import type { ShortbreadTilePixels, TilePixel } from "./shortbread-tile-pixels";
 import { getShortbreadClassStyle } from "./maps-tileset-style";
 
@@ -177,5 +182,85 @@ describe("Canvas Tileset basemap painting", () => {
   test("refuses a tile without a finite place on screen", () => {
     expect(draw({ lines: [], polygons: [] }, Number.NaN).drawn).toBe(false);
     expect(draw({ lines: [], polygons: [] }, 0).drawn).toBe(false);
+  });
+
+  describe("under a pitched camera", () => {
+    const viewport = { height: 400, width: 400 };
+    // Local y points up. The ground recedes upwards: w grows from 1 at y = 0 to 2 at y = 200.
+    const camera = (near: readonly [number, number] = [0, 0.5]) => ({
+      rasterAlignment: undefined,
+      viewProjection: [
+        ...[1 / 200, 0, 0, 0],
+        ...[0, 1 / 200, near[0], 1 / 200],
+        ...[0, 0, 1, 0],
+        ...[0, 0, near[1], 1],
+      ],
+    });
+    const placement = { localNorth: 100, localSize: 200, localWest: -100 };
+    const drawPitched = (tile: ShortbreadTilePixels, renderCamera = camera()) => {
+      const pieces: { color: string; path: RecordedPath }[] = [];
+      let path = new RecordedPath();
+      const context = {
+        beginPath: () => (path = new RecordedPath()),
+        clip() {},
+        closePath: () => path.closePath(),
+        fill: () => pieces.push({ color: context.fillStyle, path }),
+        fillRect() {},
+        fillStyle: "",
+        lineTo: (x: number, y: number) => path.lineTo(x, y),
+        moveTo: (x: number, y: number) => path.moveTo(x, y),
+        rect() {},
+        restore() {},
+        save() {},
+      };
+      const drawn = drawPitchedShortbreadTile(
+        context as never,
+        tile,
+        placement as never,
+        renderCamera as never,
+        viewport,
+        1,
+      );
+      return { drawn, pieces };
+    };
+
+    test("lays line widths out on the ground, so a far line is thinner", () => {
+      const heights = [100, 400].map((y) => {
+        const { drawn, pieces } = drawPitched({ lines: [street(y)], polygons: [] });
+        expect(drawn).toBe(true);
+        const [strip] = pieces[0]!.path.subpaths;
+        const ys = strip!.points.map(([, value]) => value);
+        return Math.max(...ys) - Math.min(...ys);
+      });
+      expect(heights[0]).toBeGreaterThan(0);
+      expect(heights[0]).toBeLessThan(heights[1]! * 0.7);
+    });
+
+    test("winds strips, caps and joins one way", () => {
+      const bend = { coordinates: ring([10, 10], [300, 10], [300, 300]), kind: "street" as const };
+      const { pieces } = drawPitched({ lines: [bend], polygons: [] });
+      const { subpaths } = pieces[0]!.path;
+      // Two strips, two caps and the join.
+      expect(subpaths).toHaveLength(5);
+      expect(new Set(subpaths.map((subpath) => Math.sign(signedArea(subpath)))).size).toBe(1);
+    });
+
+    test("cuts geometry behind the camera instead of folding it over", () => {
+      // The near plane crosses the tile at local y = 0; the ground below it is behind.
+      const cut = camera([1 / 200, 0]);
+      const { pieces } = drawPitched(
+        {
+          lines: [{ coordinates: ring([256, 0], [256, 512]), kind: "street" }],
+          polygons: [{ kind: "land", rings: [square(0, 0, 512)], sourceKind: null }],
+        },
+        cut,
+      );
+      for (const { path } of pieces) {
+        for (const { points } of path.subpaths) {
+          for (const [, y] of points) expect(y).toBeLessThan(210);
+        }
+      }
+      expect(drawPitched({ lines: [], polygons: [] }, camera([0, -1])).drawn).toBe(false);
+    });
   });
 });

@@ -192,6 +192,95 @@ export function projectAffineTile(
     : null;
 }
 
+/** A tile under a pitched camera: square tile units, `0` to `size` from its top left corner. */
+export type TileProjection = {
+  /** The part of the points in front of the camera; a cut line can fall into several pieces. */
+  clip(points: readonly CanvasRasterScreenPoint[], closed: boolean): CanvasRasterScreenPoint[][];
+  /** Screen CSS px of a point in front of the camera. */
+  project(x: number, y: number): CanvasRasterScreenPoint;
+};
+
+/** The camera over one tile as a homography, or `null` when no part of it is in front. */
+export function projectTile(
+  placement: MapsRasterTilePlacement,
+  { viewProjection: m }: MapsRasterRenderCamera,
+  viewport: CanvasViewport,
+  size: number,
+): TileProjection | null {
+  const unit = placement.localSize / size;
+  // Each clip coordinate is linear over the tile: along x, along y (down), and at the corner.
+  const clipAxis = (row: 0 | 1 | 2 | 3) =>
+    [
+      m[row]! * unit,
+      -m[row + 4]! * unit,
+      m[row]! * placement.localWest + m[row + 4]! * placement.localNorth + m[row + 12]!,
+    ] as const;
+  const [clipX, clipY, near, w] = [clipAxis(0), clipAxis(1), clipAxis(2), clipAxis(3)];
+  if (![...clipX, ...clipY, ...near, ...w].every(Number.isFinite)) return null;
+  const depth = ({ x, y }: CanvasRasterScreenPoint) => near[0] * x + near[1] * y + near[2];
+  const cut = (from: CanvasRasterScreenPoint, to: CanvasRasterScreenPoint) => {
+    const t = depth(from) / (depth(from) - depth(to));
+    return { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
+  };
+  const corners = [
+    { x: 0, y: 0 },
+    { x: size, y: 0 },
+    { x: size, y: size },
+    { x: 0, y: size },
+  ].map(depth);
+  if (corners.every((value) => value < 0)) return null;
+  // Tile geometry reaches a little over its edge; only a tile well in front skips the cut.
+  const inFront = Math.min(...corners) > (Math.max(...corners) - Math.min(...corners)) / 4;
+  return {
+    clip(points, closed) {
+      if (inFront) return [points as CanvasRasterScreenPoint[]];
+      const pieces: CanvasRasterScreenPoint[][] = [[]];
+      points.forEach((point, index) => {
+        const before = points[index - 1] ?? (closed ? points.at(-1) : undefined);
+        const visible = depth(point) >= 0;
+        if (before && visible !== depth(before) >= 0) {
+          // An open line starts a new piece where it comes back; a ring stays one.
+          if (visible && !closed) pieces.push([]);
+          pieces.at(-1)!.push(cut(before, point));
+        }
+        if (visible) pieces.at(-1)!.push(point);
+      });
+      return pieces.filter((piece) => piece.length >= (closed ? 3 : 2));
+    },
+    project(x, y) {
+      const scale = 1 / (w[0] * x + w[1] * y + w[2]);
+      return {
+        x: ((clipX[0] * x + clipX[1] * y + clipX[2]) * scale + 1) * viewport.width * 0.5,
+        y: (1 - (clipY[0] * x + clipY[1] * y + clipY[2]) * scale) * viewport.height * 0.5,
+      };
+    },
+  };
+}
+
+/** Clips to the ground: a GPU cuts it at the far plane, on whole pixels. */
+export function clipToGround(
+  context: CanvasRenderingContext2D,
+  renderCamera: MapsRasterRenderCamera,
+  viewport: CanvasViewport,
+  devicePixelRatio: number,
+) {
+  const farY = farPlaneScreenY(renderCamera, viewport);
+  if (farY === null) return;
+  const top = Math.round(farY * devicePixelRatio) / devicePixelRatio;
+  context.beginPath();
+  context.rect(0, top, viewport.width, viewport.height - top);
+  context.clip();
+}
+
+/** Clips to a convex piece of the ground, reaching over its neighbours' antialiased edges. */
+export function clipToPiece(
+  context: CanvasRenderingContext2D,
+  points: readonly CanvasRasterScreenPoint[],
+  devicePixelRatio: number,
+) {
+  clipTo(context, expandConvexPolygon(points, SEAM_OVERLAP / devicePixelRatio));
+}
+
 export function drawCanvasRasterTile(
   context: CanvasRenderingContext2D,
   image: CanvasImageSource & { height: number; width: number },
@@ -225,16 +314,9 @@ export function drawCanvasRasterTile(
   );
   if (triangles.length === 0) return false;
   const source = clampedTile(image);
-  const farY = farPlaneScreenY(renderCamera, viewport);
   let drawn = false;
   context.save();
-  if (farY !== null) {
-    // A GPU cuts the ground at the far plane, on whole pixels.
-    const top = Math.round(farY * devicePixelRatio) / devicePixelRatio;
-    context.beginPath();
-    context.rect(0, top, viewport.width, viewport.height - top);
-    context.clip();
-  }
+  clipToGround(context, renderCamera, viewport, devicePixelRatio);
   for (const triangle of triangles) {
     drawn = drawRasterTriangle(context, source, triangle, devicePixelRatio) || drawn;
   }
@@ -403,13 +485,7 @@ function drawAffineRasterTile(
       x: topRight.x + bottomLeft.x - topLeft.x,
       y: topRight.y + bottomLeft.y - topLeft.y,
     };
-    clipTo(
-      context,
-      expandConvexPolygon(
-        [topLeft, topRight, bottomRight, bottomLeft],
-        SEAM_OVERLAP / devicePixelRatio,
-      ),
-    );
+    clipToPiece(context, [topLeft, topRight, bottomRight, bottomLeft], devicePixelRatio);
   }
   context.setTransform(
     devicePixelRatio * a,
@@ -434,7 +510,7 @@ function drawRasterTriangle(
   if (!transform) return false;
 
   context.save();
-  clipTo(context, expandConvexPolygon(triangle, SEAM_OVERLAP / devicePixelRatio));
+  clipToPiece(context, triangle, devicePixelRatio);
   context.setTransform(
     devicePixelRatio * transform.a,
     devicePixelRatio * transform.b,
