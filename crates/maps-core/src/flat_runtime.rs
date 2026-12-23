@@ -11,9 +11,9 @@ use std::fmt;
 use crate::matrix_camera::screen_horizon_y;
 
 use crate::{
-    GeographicCoordinate, MapCamera, MapViewportBounds, MapsTileset, ScreenCoordinate, SkyPaint,
-    SkyPass, SkyStyle, TileId, ViewportSize, WorldCoordinate, parse_background_color,
-    project_web_mercator, sky_pass,
+    FogPass, GeographicCoordinate, MapCamera, MapViewportBounds, MapsTileset, ScreenCoordinate,
+    SkyPaint, SkyPass, SkyStyle, TileId, ViewportSize, WorldCoordinate, fog_pass,
+    parse_background_color, project_web_mercator, sky_pass,
     terrain::{
         CoveringBudget, CoveringOptions, TerrainCamera, TerrainTransform, covering_tiles_within,
     },
@@ -151,6 +151,8 @@ pub struct RasterFramePlan {
     pub overscan: bool,
     /// The band above the horizon line, when the camera has one in view.
     pub sky: Option<SkyPass>,
+    /// The style's fog over the flat ground, when the camera is pitched enough for it.
+    pub fog: Option<FogPass>,
     /// Premultiplied RGBA of a background-only style; `None` is the surface default.
     pub background: Option<[f32; 4]>,
     /// Loaded fallback tiles precede the requested cover so replacements draw on top.
@@ -345,14 +347,12 @@ impl FlatRasterRuntime {
         Ok(())
     }
 
-    /// The band above the horizon of the current camera. A sky that stops evaluating at some
-    /// zoom draws as no sky.
-    fn sky_band(&self) -> Option<SkyPass> {
-        let paint = self
-            .sky
+    /// The style's sky and fog at the current zoom. A sky that stops evaluating at some zoom
+    /// draws as no sky.
+    fn sky_paint(&self) -> SkyPaint {
+        self.sky
             .paint(self.camera.zoom)
-            .unwrap_or(SkyPaint::TRANSPARENT);
-        sky_pass(&paint, self.camera.viewport.height, self.camera.pitch)
+            .unwrap_or(SkyPaint::TRANSPARENT)
     }
 
     /// `isPointOnMapSurface` of MapLibre's Mercator transform: below the horizon line.
@@ -1012,12 +1012,14 @@ impl FlatRasterRuntime {
         touch_ready_tiles(&mut self.ready_lru, &self.ready, &drawn_tiles);
         fallback.extend(placements);
 
+        let sky_paint = self.sky_paint();
         Ok(RasterFramePlan {
             render_camera,
             visible_bounds,
             surface_margin: margin,
             overscan,
-            sky: self.sky_band(),
+            sky: sky_pass(&sky_paint, self.camera.viewport.height, self.camera.pitch),
+            fog: fog_pass(&sky_paint, self.camera.viewport.height, self.camera.pitch),
             background: self.background,
             placements: fallback,
             requests: request_candidates,
@@ -2590,10 +2592,13 @@ mod tests {
         let band = steep.frame_plan().unwrap().sky.unwrap();
         assert!((band.horizon_y - 76.0).abs() < 1.0);
         assert!(band.is_visible());
+        let fog = steep.frame_plan().unwrap().fog.unwrap();
+        assert!(fog.far_y < band.horizon_y);
 
         // Removing the style's sky leaves a transparent band, the page behind the map.
         steep.set_sky_style("").unwrap();
         assert!(!steep.frame_plan().unwrap().sky.unwrap().is_visible());
+        assert_eq!(steep.frame_plan().unwrap().fog, None);
     }
 
     #[test]

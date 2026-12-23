@@ -331,7 +331,7 @@ pub fn mercator_horizon(viewport_height: f64, pitch_degrees: f64) -> f64 {
 /// MapLibre's `MercatorTransform._calculateNearFarZ` for a camera on the ground plane with no
 /// roll or center offset: the far plane sits just beyond the farthest visible ground point
 /// (or the mercator horizon), the near plane at `height / 50`.
-fn near_far_z(height: f64, distance: f64, pitch: f64) -> (f64, f64) {
+pub(crate) fn near_far_z(height: f64, distance: f64, pitch: f64) -> (f64, f64) {
     use core::f64::consts::{FRAC_PI_2, PI};
 
     let limited_pitch = pitch.min(MAX_MERCATOR_HORIZON_ANGLE_DEGREES.to_radians());

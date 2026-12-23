@@ -2,7 +2,7 @@
 
 use maps_core::symbol::{ImageAtlas, ImagePosition, LinePattern, PatternVertex};
 use maps_core::{
-    GEOJSON_VT_EXTENT, GEOJSON_VT_MAX_ZOOM, LineCap, LineJoin, LineLayout, LineMesh,
+    FogPass, GEOJSON_VT_EXTENT, GEOJSON_VT_MAX_ZOOM, LineCap, LineJoin, LineLayout, LineMesh,
     SimplifiedLine, SkyPass, project_web_mercator,
 };
 use serde::Deserialize;
@@ -436,6 +436,13 @@ pub(super) enum ApplicationDraw {
         first_vertex: u32,
         vertex_count: u32,
     },
+}
+
+impl ApplicationDraw {
+    /// Whether MapLibre would drape the layer on the ground, under the fog.
+    pub(super) fn is_draped(&self) -> bool {
+        !matches!(self, Self::Circles { .. } | Self::RetainedPoints { .. })
+    }
 }
 
 /// One polygon's ranges in the application triangle buffer. The fill is even-odd, like
@@ -2875,6 +2882,61 @@ pub(super) fn sky_uniform_bytes(
     bytes
 }
 
+pub(super) const FOG_UNIFORM_BYTES: usize = 64;
+
+/// The `Fog` uniform: a frame's fog in physical pixels of the render surface.
+pub(super) fn fog_uniform_bytes(
+    fog: &FogPass,
+    margin: f64,
+    pixel_ratio: f64,
+) -> [u8; FOG_UNIFORM_BYTES] {
+    let mut values = [0.0_f32; FOG_UNIFORM_BYTES / 4];
+    values[0..4].copy_from_slice(&fog.fog_color);
+    values[4..8].copy_from_slice(&fog.horizon_color);
+    values[8] = ((fog.center_y + margin) * pixel_ratio) as f32;
+    values[9] = ((fog.far_y + margin) * pixel_ratio) as f32;
+    values[10] = fog.ground_blend as f32;
+    values[11] = fog.horizon_blend as f32;
+    values[12] = fog.opacity as f32;
+    let mut bytes = [0_u8; FOG_UNIFORM_BYTES];
+    for (target, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(values) {
+        target.copy_from_slice(&value.to_le_bytes());
+    }
+    bytes
+}
+
+/// Reads `[center_y, far_y, ground_blend, horizon_blend, opacity, fog rgba, horizon rgba]` from
+/// the host; empty is no fog.
+pub(super) fn parse_frame_fog(values: &[f32]) -> Result<Option<FogPass>, &'static str> {
+    match *values {
+        [] => Ok(None),
+        [
+            center_y,
+            far_y,
+            ground_blend,
+            horizon_blend,
+            opacity,
+            r,
+            g,
+            b,
+            a,
+            hr,
+            hg,
+            hb,
+            ha,
+        ] => Ok(Some(FogPass {
+            center_y: f64::from(center_y),
+            far_y: f64::from(far_y),
+            ground_blend: f64::from(ground_blend),
+            horizon_blend: f64::from(horizon_blend),
+            opacity: f64::from(opacity),
+            fog_color: [r, g, b, a],
+            horizon_color: [hr, hg, hb, ha],
+        })),
+        _ => Err("invalid packed fog"),
+    }
+}
+
 /// Reads a premultiplied background RGBA from the host; empty is the surface default.
 pub(super) fn parse_frame_background(values: &[f32]) -> Result<Option<[f32; 4]>, &'static str> {
     match values {
@@ -2934,6 +2996,25 @@ mod sky_uniform_tests {
         assert_eq!(value(7), 1.0);
         assert_eq!(value(8), 172.0);
         assert_eq!(value(9), 384.0);
+    }
+
+    #[test]
+    fn the_host_fog_reaches_the_uniform_in_physical_surface_pixels() {
+        assert_eq!(parse_frame_fog(&[]), Ok(None));
+        assert!(parse_frame_fog(&[1.0, 2.0]).is_err());
+        let host = [
+            240.0, 60.0, 0.5, 0.8, 1.0, 0.1, 0.2, 0.3, 1.0, 0.5, 0.6, 0.7, 1.0,
+        ];
+        let fog = parse_frame_fog(&host).unwrap().unwrap();
+        let bytes = fog_uniform_bytes(&fog, 10.0, 2.0);
+        let values: Vec<f32> = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|chunk| f32::from_le_bytes(*chunk))
+            .collect();
+        assert_eq!(&values[..8], &[0.1, 0.2, 0.3, 1.0, 0.5, 0.6, 0.7, 1.0]);
+        assert_eq!(&values[8..13], &[500.0, 140.0, 0.5, 0.8, 1.0]);
     }
 
     #[test]

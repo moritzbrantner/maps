@@ -3,7 +3,8 @@ use super::wgpu_geometry::{
     ApplicationPatterns, GeoJsonTileGrid, GroundPerspective, LinePatternMeshCache,
     POLYGON_COVER_VERTEX_COUNT, PolygonDraw, RasterAlignment, RasterTileKey, SurfaceClip,
     WgpuApplicationFrame, WgpuRasterTilePlacement, append_tile_vertices, camera_uniform_bytes,
-    parse_frame_background, parse_frame_sky, prepare_application_geometry, unpack_tile_draws,
+    parse_frame_background, parse_frame_fog, parse_frame_sky, prepare_application_geometry,
+    unpack_tile_draws,
 };
 use super::wgpu_mipmaps::{MipmapGenerator, mip_level_count};
 
@@ -14,8 +15,8 @@ use std::sync::{
 };
 
 use maps_core::{
-    SkyPass, TileId, VECTOR_FILL_PAINT_ORDER, VECTOR_LINE_GROUP_COUNT, build_shortbread_buckets,
-    vector_tile_placements,
+    FogPass, SkyPass, TileId, VECTOR_FILL_PAINT_ORDER, VECTOR_LINE_GROUP_COUNT,
+    build_shortbread_buckets, vector_tile_placements,
 };
 use wasm_bindgen::prelude::*;
 use web_sys::{HtmlCanvasElement, ImageBitmap};
@@ -33,7 +34,7 @@ use crate::retained_polygons::{
 use crate::style_layer_frames::{
     DEFAULT_MAP_MAX_ZOOM, placement_zoom, style_frame_tiles, style_surface,
 };
-use crate::style_symbols::{SourceZooms, StyleFrame, StyleSymbols};
+use crate::style_symbols::{SourceZooms, StyleDraw, StyleFrame, StyleSymbols};
 use crate::vector_basemap_layout::{
     FILL_VERTEX_SIZE, LINE_VERTEX_SIZE, STYLE_TABLE_SIZE, fill_index_bytes, fill_vertex_bytes,
     line_index_bytes, line_vertex_bytes, style_table_bytes,
@@ -245,6 +246,8 @@ pub struct MapsWgpuBaseMapRenderer {
     sky: SkyGpu,
     /// The band above the horizon of the next frame; see `setFrameSky`.
     frame_sky: Option<SkyPass>,
+    /// The next frame's fog over the ground; see `setFrameFog`.
+    frame_fog: Option<FogPass>,
     /// The next frame's constant background; see `setFrameBackground`.
     frame_background: Option<[f32; 4]>,
     device_lost: Arc<AtomicBool>,
@@ -1129,7 +1132,12 @@ impl MapsWgpuBaseMapRenderer {
             premultiplied_blend_state(),
             ignored_stencil(),
         );
-        let sky = SkyGpu::new(&device, surface_view_format);
+        let sky = SkyGpu::new(
+            &device,
+            surface_view_format,
+            premultiplied_blend_state(),
+            ignored_stencil(),
+        );
 
         let application_rasters =
             super::wgpu_heat_raster::HeatRasterGpu::new(&device, surface_view_format);
@@ -1143,6 +1151,7 @@ impl MapsWgpuBaseMapRenderer {
             surface_clear_alpha,
             sky,
             frame_sky: None,
+            frame_fog: None,
             frame_background: None,
             device_lost,
             camera_buffer,
@@ -1242,6 +1251,15 @@ impl MapsWgpuBaseMapRenderer {
     #[wasm_bindgen(js_name = setFrameSky)]
     pub fn set_frame_sky(&mut self, values: &[f32]) -> Result<(), JsValue> {
         self.frame_sky = parse_frame_sky(values).map_err(JsValue::from_str)?;
+        Ok(())
+    }
+
+    /// The next frame's fog over the ground, from the frame plan: center y and far y in CSS px,
+    /// ground blend, horizon blend, opacity, then premultiplied fog and horizon colors; empty
+    /// for no fog.
+    #[wasm_bindgen(js_name = setFrameFog)]
+    pub fn set_frame_fog(&mut self, values: &[f32]) -> Result<(), JsValue> {
+        self.frame_fog = parse_frame_fog(values).map_err(JsValue::from_str)?;
         Ok(())
     }
 
@@ -2144,6 +2162,22 @@ impl MapsWgpuBaseMapRenderer {
             drawn_tiles += drawn as usize;
             draw_calls += drawn;
         }
+        // MapLibre draws the fog once, after the last draped layer. This one is for flat ground;
+        // fog on terrain is #352.
+        let fog = self.frame_fog.filter(|_| !terrain);
+        if let Some(fog) = &fog {
+            self.sky
+                .prepare_fog(&self.queue, fog, clip.margin, clip.pixel_ratio);
+        }
+        let last_draped_application = application_geometry
+            .draws
+            .iter()
+            .rposition(ApplicationDraw::is_draped);
+        let draped_style_draws = style_frame
+            .draws
+            .iter()
+            .rposition(StyleDraw::is_draped)
+            .map_or(0, |index| index + 1);
         let color_attachments = [Some(wgpu::RenderPassColorAttachment {
             view: &view,
             depth_slice: None,
@@ -2203,24 +2237,34 @@ impl MapsWgpuBaseMapRenderer {
             draw_calls += self.relief.draw_hillshade(&mut pass, &relief);
 
             draw_calls += self.draw_vector_tiles(&mut pass, &vector_draws);
-            draw_calls += self.symbol_gpu.draw(
-                &mut pass,
-                &style_frame.draws,
-                &self.application_circle_pipeline,
-                APPLICATION_CIRCLE_VERTEX_COUNT,
-                &StyleLines {
-                    pipeline: &self.retained_line_pipeline,
-                    pattern_pipeline: &self.patterns.line,
-                    frames: self.style_line_uniforms.bind_group(),
-                    offsets: &style_frame.tile_offsets,
-                    dash_atlas: &self.dash_atlas.bind_group,
-                    fill_pipeline: &self.patterns.style_fill,
-                    outline_pipeline: &self.patterns.style_outline,
-                    image_atlas: &self.patterns.bind_group,
-                },
-            );
+            let style_lines = StyleLines {
+                pipeline: &self.retained_line_pipeline,
+                pattern_pipeline: &self.patterns.line,
+                frames: self.style_line_uniforms.bind_group(),
+                offsets: &style_frame.tile_offsets,
+                dash_atlas: &self.dash_atlas.bind_group,
+                fill_pipeline: &self.patterns.style_fill,
+                outline_pipeline: &self.patterns.style_outline,
+                image_atlas: &self.patterns.bind_group,
+            };
+            let (draped, raised) = style_frame.draws.split_at(draped_style_draws);
+            for (draws, fog_follows) in
+                [(draped, last_draped_application.is_none()), (raised, false)]
+            {
+                draw_calls += self.symbol_gpu.draw(
+                    &mut pass,
+                    draws,
+                    &self.application_circle_pipeline,
+                    APPLICATION_CIRCLE_VERTEX_COUNT,
+                    &style_lines,
+                );
+                if fog_follows && fog.is_some() {
+                    self.sky.draw_fog(&mut pass);
+                    draw_calls += 1;
+                }
+            }
 
-            for draw in &application_geometry.draws {
+            for (index, draw) in application_geometry.draws.iter().enumerate() {
                 match *draw {
                     ApplicationDraw::Raster { index } => {
                         draw_calls += self.application_rasters.draw(&mut pass, index);
@@ -2282,6 +2326,10 @@ impl MapsWgpuBaseMapRenderer {
                         draw_calls +=
                             self.draw_polygon(&mut pass, polygon, application_pattern_offset);
                     }
+                }
+                if last_draped_application == Some(index) && fog.is_some() {
+                    self.sky.draw_fog(&mut pass);
+                    draw_calls += 1;
                 }
             }
         }
