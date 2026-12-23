@@ -25,7 +25,7 @@ use web_sys::{HtmlCanvasElement, ImageBitmap};
 use crate::retained_frame::LocalFrame;
 use crate::retained_points::{
     InstanceUpload, RETAINED_POINT_INSTANCE_SIZE, RetainedPointCounters, RetainedPointState,
-    RetainedView,
+    RetainedView, elevated_view,
 };
 use crate::retained_polygons::{
     RETAINED_POLYGON_COVER_VERTEX_COUNT, RETAINED_POLYGON_FILL_VERTEX_SIZE,
@@ -81,11 +81,13 @@ const RETAINED_POLYGONS_SHADER: &str = include_str!("shaders/retained_polygons.w
 struct RetainedPointGroup {
     state: RetainedPointState,
     instances: Option<wgpu::Buffer>,
+    /// Meters above sea level per point (#352).
+    elevations: Option<wgpu::Buffer>,
 }
 
 impl RetainedResource for RetainedPointGroup {
     fn byte_size(&self) -> u64 {
-        retained_bytes([&self.instances])
+        retained_bytes([&self.instances, &self.elevations])
     }
 }
 
@@ -931,11 +933,22 @@ impl MapsWgpuBaseMapRenderer {
                     module: &retained_point_shader,
                     entry_point: Some("vs_main"),
                     compilation_options: Default::default(),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: RETAINED_POINT_INSTANCE_SIZE,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &retained_point_attributes,
-                    })],
+                    buffers: &[
+                        Some(wgpu::VertexBufferLayout {
+                            array_stride: RETAINED_POINT_INSTANCE_SIZE,
+                            step_mode: wgpu::VertexStepMode::Instance,
+                            attributes: &retained_point_attributes,
+                        }),
+                        Some(wgpu::VertexBufferLayout {
+                            array_stride: 4,
+                            step_mode: wgpu::VertexStepMode::Instance,
+                            attributes: &[wgpu::VertexAttribute {
+                                format: wgpu::VertexFormat::Float32,
+                                offset: 0,
+                                shader_location: 5,
+                            }],
+                        }),
+                    ],
                 },
                 primitive: wgpu::PrimitiveState {
                     topology: wgpu::PrimitiveTopology::TriangleList,
@@ -1334,6 +1347,15 @@ impl MapsWgpuBaseMapRenderer {
         self.relief.is_active()
     }
 
+    /// The `[longitude, latitude]` where a viewport point (CSS px) meets the 3D terrain of the
+    /// last frame; empty without terrain, or when the point shows none.
+    #[wasm_bindgen(js_name = unprojectOnTerrain)]
+    pub fn unproject_on_terrain(&self, x: f64, y: f64) -> Vec<f64> {
+        self.relief
+            .unproject([x, y])
+            .map_or_else(Vec::new, |location| location.to_vec())
+    }
+
     /// `[min, max]` meters by which the last frame's terrain falls and rises around the camera
     /// center, for the tile cover (`setGroundRelief`); empty without terrain.
     #[wasm_bindgen(js_name = groundRelief)]
@@ -1572,6 +1594,7 @@ impl MapsWgpuBaseMapRenderer {
             RetainedPointGroup {
                 state,
                 instances: None,
+                elevations: None,
             },
         );
         Ok(count)
@@ -2918,6 +2941,7 @@ impl MapsWgpuBaseMapRenderer {
         view_projection: [f32; 16],
         clip: SurfaceClip,
     ) -> Vec<(u32, u32)> {
+        let camera_center_w = view_projection[15];
         let groups: Vec<u32> = draws
             .iter()
             .filter_map(|draw| match *draw {
@@ -2931,6 +2955,15 @@ impl MapsWgpuBaseMapRenderer {
         let Some(view) = self.retained_view(placements, view_projection, clip) else {
             return Vec::new();
         };
+        // Points stand on 3D terrain, sampled as MapLibre's GeoJSON tiles do: at the floored zoom.
+        let ground = self.relief.elevation_scale();
+        let tile_zoom = placement_zoom(placements)
+            .map_or(0.0, |zoom| (zoom + 1.0e-9).floor().clamp(0.0, 22.0))
+            as u8;
+        let ground_key = ground.map(|(content, ..)| (content, tile_zoom));
+        let view_projection = ground.map_or(view_projection, |(_, pixels_per_meter, center)| {
+            elevated_view(view_projection, pixels_per_meter, center)
+        });
         let mut frames = Vec::new();
         for group_key in groups {
             let Some(group) = self.retained_points.get_mut(&group_key) else {
@@ -2938,6 +2971,19 @@ impl MapsWgpuBaseMapRenderer {
             };
             if let Some(upload) = group.state.place(&view, &mut self.retained_point_counters) {
                 apply_instance_upload(&self.device, &self.queue, &mut group.instances, upload);
+            }
+            let relief = &self.relief;
+            if let Some(bytes) = group
+                .state
+                .elevations(ground_key, |world| relief.elevation_at(world, tile_zoom))
+            {
+                group.elevations = upload_retained_buffer(
+                    &self.device,
+                    &self.queue,
+                    "Maps retained point elevations",
+                    wgpu::BufferUsages::VERTEX,
+                    &bytes,
+                );
             }
             frames.extend(group.state.frames(&view).map(|frame| (group_key, frame)));
         }
@@ -2947,7 +2993,7 @@ impl MapsWgpuBaseMapRenderer {
             self.config.width as f32,
             self.config.height as f32,
             clip.pixel_ratio as f32,
-            if pitched { view_projection[15] } else { 0.0 },
+            if pitched { camera_center_w } else { 0.0 },
         ];
         self.retained_point_uniforms.write(
             &self.device,
@@ -3042,13 +3088,14 @@ impl MapsWgpuBaseMapRenderer {
         let Some(group) = self.retained_points.get(&group_key) else {
             return 0;
         };
-        let Some(instances) = &group.instances else {
+        let (Some(instances), Some(elevations)) = (&group.instances, &group.elevations) else {
             return 0;
         };
         let count = group.state.len() as u32;
         let mut calls = 0;
         pass.set_pipeline(&self.retained_point_pipeline);
         pass.set_vertex_buffer(0, instances.slice(..));
+        pass.set_vertex_buffer(1, elevations.slice(..));
         for (_, offset) in draws.iter().filter(|(key, _)| *key == group_key) {
             pass.set_bind_group(0, self.retained_point_uniforms.bind_group(), &[*offset]);
             pass.draw(0..APPLICATION_CIRCLE_VERTEX_COUNT, 0..count);
