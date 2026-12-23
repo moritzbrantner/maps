@@ -67,7 +67,7 @@
   ],
   "overrides": {
     "brace-expansion": "5.1.6",
-    "browserslist": "4.29.6",
+    "browserslist": "4.30.0",
     "fast-uri": "4.2.4",
     "hono": "4.13.27",
     "ip-address": "10.7.7",
