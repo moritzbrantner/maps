@@ -197,7 +197,11 @@ describe("Canvas Tileset basemap painting", () => {
       ],
     });
     const placement = { localNorth: 100, localSize: 200, localWest: -100 };
-    const drawPitched = (tile: ShortbreadTilePixels, renderCamera = camera()) => {
+    const drawPitched = (
+      tile: ShortbreadTilePixels,
+      renderCamera = camera(),
+      width = 8,
+    ) => {
       const pieces: { color: string; path: RecordedPath }[] = [];
       const strokes: { path: RecordedPath; transform: number[]; width: number }[] = [];
       let path = new RecordedPath();
@@ -230,6 +234,7 @@ describe("Canvas Tileset basemap painting", () => {
         renderCamera as never,
         viewport,
         1,
+        { street: { color: "#000000", width } },
       );
       return { drawn, pieces, strokes };
     };
@@ -243,6 +248,16 @@ describe("Canvas Tileset basemap painting", () => {
       });
       expect(heights[0]).toBeGreaterThan(0);
       expect(heights[0]).toBeLessThan(heights[1]! * 0.7);
+    });
+
+    test("fills lines under a device pixel as strips of their width on the ground", () => {
+      const tile = { lines: [street(100)], polygons: [] };
+      const wide = drawPitched(tile, camera(), 8).strokes[0]!;
+      const { pieces, strokes } = drawPitched(tile, camera(), 0.5);
+      expect(strokes).toHaveLength(0);
+      const ys = pieces.at(-1)!.path.subpaths[0]!.points.map(([, y]) => y);
+      const height = Math.max(...ys) - Math.min(...ys);
+      expect(height).toBeCloseTo((wide.width * wide.transform[3]!) / 16, 6);
     });
 
     test("strokes through the exactly projected points, whatever the cell", () => {

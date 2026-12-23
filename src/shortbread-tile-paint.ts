@@ -413,6 +413,10 @@ function strokeProjected(
     const determinant = a * d - b * c;
     if (!(Math.abs(determinant) > 1e-12)) continue;
     const ratio = devicePixelRatio;
+    if (width * ratio * Math.max(Math.hypot(a, b), Math.hypot(c, d)) <= 1) {
+      fillThinLines(context, projection, pieces, linear, width / 2);
+      continue;
+    }
     context.setTransform(a * ratio, b * ratio, c * ratio, d * ratio, 0, 0);
     context.beginPath();
     for (const piece of pieces) {
@@ -425,6 +429,51 @@ function strokeProjected(
       });
     }
     context.stroke();
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
   }
-  context.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+}
+
+/** Segments per fill: overlapping pieces of one path cost more than linearly. */
+const THIN_LINE_BATCH = 64;
+
+/**
+ * Lines thinner than a device pixel as a filled strip per segment, too thin to show joins. A
+ * browser strokes them as hairlines of the transform's average scale, which leaves lines across
+ * the view too dark where the ground is foreshortened.
+ */
+function fillThinLines(
+  context: CanvasRenderingContext2D,
+  { project }: TileProjection,
+  lines: readonly (readonly TilePixel[])[],
+  [a, b, c, d]: readonly [number, number, number, number],
+  halfWidth: number,
+) {
+  let count = 0;
+  context.beginPath();
+  for (const line of lines) {
+    let from = line[0]!;
+    let start = project(from.x, from.y);
+    for (let index = 1; index < line.length; index += 1) {
+      const to = line[index]!;
+      const end = project(to.x, to.y);
+      const scale = halfWidth / (Math.hypot(to.x - from.x, to.y - from.y) || 1);
+      const sideX = (from.y - to.y) * scale;
+      const sideY = (to.x - from.x) * scale;
+      const x = a * sideX + c * sideY;
+      const y = b * sideX + d * sideY;
+      context.moveTo(start.x + x, start.y + y);
+      context.lineTo(end.x + x, end.y + y);
+      context.lineTo(end.x - x, end.y - y);
+      context.lineTo(start.x - x, start.y - y);
+      context.closePath();
+      count += 1;
+      if (count % THIN_LINE_BATCH === 0) {
+        context.fill();
+        context.beginPath();
+      }
+      from = to;
+      start = end;
+    }
+  }
+  context.fill();
 }
