@@ -2,7 +2,7 @@ use maps_core::{
     BoundedFlatRasterRuntime as CoreBoundedFlatRasterRuntime, EngineImplementationIdentity,
     FlatRasterRuntime as CoreFlatRasterRuntime, FlatRasterRuntimeLimits,
     MapBounds as CoreMapBounds, MapCamera, RasterFramePlan, RasterSourceSpec, ScreenCoordinate,
-    TileId, ViewportSize, execute_engine_scenario,
+    TileId, ViewportSize, execute_engine_scenario, geographic_line_pieces,
 };
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
@@ -462,6 +462,28 @@ impl MapsFlatRasterRuntime {
             })
             .map_err(to_js_error)?;
         encode_json_compatible(&[coordinate.longitude, coordinate.latitude])
+    }
+
+    /// The pieces MapLibre draws a patterned GeoJSON line in (`maps_core::geographic_line_pieces`)
+    /// for the Canvas fallback (#470), packed per piece: tile west, south, east, north, the
+    /// point count, then longitude, latitude and distance of every point.
+    #[wasm_bindgen(js_name = linePieces)]
+    pub fn line_pieces(&self, coordinates: &[f64], tile_zoom: u8) -> Result<Vec<f64>, JsValue> {
+        let (pairs, remainder) = coordinates.as_chunks::<2>();
+        if !remainder.is_empty() {
+            return Err(JsValue::from_str(
+                "packed line coordinates must contain longitude/latitude pairs",
+            ));
+        }
+        let pieces = geographic_line_pieces(pairs, tile_zoom)
+            .ok_or_else(|| JsValue::from_str("line coordinates must be finite"))?;
+        let mut packed = Vec::new();
+        for piece in pieces {
+            packed.extend(piece.bounds);
+            packed.push(piece.points.len() as f64);
+            packed.extend(piece.points.into_iter().flatten());
+        }
+        Ok(packed)
     }
 
     /// The local screen-to-map-plane scale `[a, b, c, d]` at a screen point under pitch, for

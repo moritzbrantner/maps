@@ -1,3 +1,4 @@
+import type { CanvasMapLinePiece } from "./canvas-map-renderer";
 import type { MapsTileset } from "./maps-tileset";
 import { importMapsWasmModule, type MapsWasmModuleBase } from "./aggregation-wasm";
 import type { MapBounds, MapViewState } from "./map-display";
@@ -144,6 +145,11 @@ export type MapsFlatRasterRuntime = {
   frame(): MapsFlatRasterFrame;
   markFailed(tile: MapsRasterTileId): void;
   markLoaded(tile: MapsRasterTileId): void;
+  /** The GeoJSON tile pieces of a line at a floored zoom, near the line's own world copy (#470). */
+  linePieces?(
+    coordinates: readonly (readonly [number, number])[],
+    tileZoom: number,
+  ): CanvasMapLinePiece[];
   /** The screen-to-map-plane scale at a screen point under pitch (#386), else `null`. */
   mapPlaneScale?(x: number, y: number): MapScreenMapPlaneScale | null;
   panBetween(previousX: number, previousY: number, currentX: number, currentY: number): void;
@@ -196,6 +202,8 @@ type MapsFlatRasterWasmRuntime = {
   free?: () => void;
   markFailed(z: number, x: number, y: number): void;
   markLoaded(z: number, x: number, y: number): void;
+  /** Packed pieces; layout documented with `line_pieces` in maps-wasm. */
+  linePieces?(coordinates: Float64Array, tileZoom: number): Float64Array;
   mapPlaneScale?(x: number, y: number): Float64Array | number[] | undefined;
   panBetween(previousX: number, previousY: number, currentX: number, currentY: number): void;
   panBy(deltaX: number, deltaY: number): void;
@@ -298,6 +306,11 @@ export async function loadMapsFlatRasterRuntime(
     markLoaded(tile) {
       assertLive(disposed);
       runtime.markLoaded(tile.z, tile.x, tile.y);
+    },
+    linePieces(coordinates, tileZoom) {
+      assertLive(disposed);
+      const packed = runtime.linePieces?.(new Float64Array(coordinates.flat()), tileZoom);
+      return packed ? unpackLinePieces(packed, coordinates[0]?.[0] ?? 0) : [];
     },
     mapPlaneScale(x, y) {
       assertLive(disposed);
@@ -439,6 +452,31 @@ export function decodePackedRasterFrame(packed: Float64Array): MapsFlatRasterFra
     cancellations: tiles(requestCount, cancellationCount),
     evictions: tiles(requestCount + cancellationCount, evictionCount),
   };
+}
+
+/** `line_pieces` of maps-wasm, moved to the world copy of the line's first longitude. */
+function unpackLinePieces(packed: Float64Array, firstLongitude: number): CanvasMapLinePiece[] {
+  const shift = Math.floor((firstLongitude + 180) / 360) * 360;
+  const pieces: CanvasMapLinePiece[] = [];
+  for (let offset = 0; offset < packed.length; ) {
+    const count = packed[offset + 4]!;
+    const start = offset + 5;
+    pieces.push({
+      bounds: [
+        packed[offset]! + shift,
+        packed[offset + 1]!,
+        packed[offset + 2]! + shift,
+        packed[offset + 3]!,
+      ],
+      points: Array.from({ length: count }, (_, index) => [
+        packed[start + 3 * index]! + shift,
+        packed[start + 3 * index + 1]!,
+        packed[start + 3 * index + 2]!,
+      ]),
+    });
+    offset = start + 3 * count;
+  }
+  return pieces;
 }
 
 function rasterTileAt(packed: Float64Array, offset: number): MapsRasterTileId {

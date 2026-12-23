@@ -669,42 +669,62 @@ export const scenarios: Scenario[] = [
 // style layers draw from the same Rust frame as on WebGPU; these gaps are other Canvas
 // fallback subsystems.
 const canvasGap = (gate: Gate, reason: string): KnownGap => ({ gate, issue: 470, reason });
-const CANVAS_BASEMAP = canvasGap(
+const CANVAS_PITCHED_BASEMAP = canvasGap(
   "image",
-  "Canvas paints the tileset basemap per tile (paintShortbreadTile) with wider lines and outlines",
+  "Canvas warps a painted bitmap of each tileset basemap tile under a pitched camera",
 );
-const CANVAS_RASTER = canvasGap(
-  "image",
-  "Canvas raster tile resampling and overlay rasterization differ from MapLibre's GPU",
-);
+/**
+ * Rasterization only (measured, rounded up by about 15%): Canvas covers a pixel by area, MapLibre
+ * ramps an edge over one pixel, which shows along thin lines and circle outlines. Between zooms
+ * Canvas also rounds interpolated raster colors differently, by less than one 8-bit step on
+ * average, which FLIP counts over the whole map.
+ */
+const canvasAntialiasing = (flipMeanMax: number, flipP99Max: number): CanvasLane => ({
+  flipMeanMax,
+  flipP99Max,
+});
 const CANVAS_PROJECTIVE = canvasGap(
   "image",
-  "Canvas rotated/pitched raster tiles and horizon differ from MapLibre",
+  "Canvas shows seams between turned raster tiles and warps pitched ones in flat triangles",
 );
 const CANVAS_RELIEF = canvasGap("image", "Canvas draws no hillshade or terrain relief");
 const canvasLanes: Record<string, CanvasLane> = {
-  "atlas-flows": { knownGaps: [CANVAS_RASTER] },
+  "atlas-flows": canvasAntialiasing(0.037, 0.2),
   bearing: { knownGaps: [CANVAS_PROJECTIVE] },
-  "church-site-discovery": { knownGaps: [CANVAS_RASTER] },
-  clusters: { knownGaps: [CANVAS_RASTER] },
+  "church-site-discovery": canvasAntialiasing(0.046, 0.21),
+  clusters: canvasAntialiasing(0.034, 0.21),
+  "fill-pattern": canvasAntialiasing(0.013, 0.1),
   hillshade: { knownGaps: [CANVAS_RELIEF] },
   "hillshade-terrain": { knownGaps: [CANVAS_RELIEF] },
-  labels: { knownGaps: [CANVAS_RASTER] },
-  "line-dash-caps-joins": { knownGaps: [CANVAS_RASTER] },
-  "line-styles": { knownGaps: [CANVAS_RASTER] },
+  labels: canvasAntialiasing(0.033, 0.16),
+  "line-dash-caps-joins": canvasAntialiasing(0.012, 0.15),
+  // The patterns are in phase; their texels are resampled along the line by Canvas's filter.
+  "line-pattern": canvasAntialiasing(0.023, 0.27),
+  "line-styles": canvasAntialiasing(0.01, 0.12),
   pitch: { knownGaps: [CANVAS_PROJECTIVE] },
-  "source-location": { knownGaps: [CANVAS_RASTER] },
   "steep-pitch": { knownGaps: [CANVAS_PROJECTIVE] },
   "steep-pitch-horizon": { knownGaps: [CANVAS_PROJECTIVE] },
   "steep-pitch-horizon-85": { knownGaps: [CANVAS_PROJECTIVE] },
   "steep-pitch-sky": { knownGaps: [CANVAS_PROJECTIVE] },
-  "zoom-crossfade": { knownGaps: [CANVAS_RASTER] },
+  "symbol-alignment": canvasAntialiasing(0.007, 0.08),
+  "symbol-icon-lines": canvasAntialiasing(0.006, 0.08),
+  "symbol-icons": canvasAntialiasing(0.01, 0.12),
+  "symbol-lines": canvasAntialiasing(0.007, 0.08),
+  "symbol-sort-key": canvasAntialiasing(0.012, 0.08),
+  "symbol-variable-anchors": canvasAntialiasing(0.01, 0.12),
+  "symbol-z-order": canvasAntialiasing(0.011, 0.07),
+  "symbol-zoom": canvasAntialiasing(0.01, 0.12),
+  "symbol-zoom-anchors": canvasAntialiasing(0.007, 0.08),
+  symbols: canvasAntialiasing(0.01, 0.12),
+  "tileset-lines": canvasAntialiasing(0.007, 0.08),
+  "vector-tiles": canvasAntialiasing(0.01, 0.12),
+  "zoom-crossfade": canvasAntialiasing(0.027, 0.05),
 };
 for (const scenario of scenarios) {
-  // Every tileset-basemap scenario carries the basemap painting gap.
-  const tilesetBasemap = scenario.basemap === "vector";
+  const pitchedBasemap = scenario.basemap === "vector" && Boolean(scenario.camera.pitch);
   const lane =
-    canvasLanes[scenario.name] ?? (tilesetBasemap ? { knownGaps: [CANVAS_BASEMAP] } : null);
+    canvasLanes[scenario.name] ??
+    (pitchedBasemap ? { knownGaps: [CANVAS_PITCHED_BASEMAP] } : null);
   if (lane && !scenario.canvas) scenario.canvas = lane;
 }
 
