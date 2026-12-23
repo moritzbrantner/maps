@@ -687,15 +687,17 @@ const canvasAntialiasing = (flipMeanMax: number, flipP99Max: number): CanvasLane
   flipMeanMax,
   flipP99Max,
 });
-const CANVAS_RELIEF = canvasGap("image", "Canvas draws no hillshade or terrain relief");
+const CANVAS_TERRAIN = canvasGap(
+  "image",
+  "Canvas keeps the ground flat: hillshade is drawn, terrain does not lift it",
+);
 const canvasLanes: Record<string, CanvasLane> = {
   "atlas-flows": canvasAntialiasing(0.037, 0.2),
   bearing: canvasAntialiasing(0.041, 0.22),
   "church-site-discovery": canvasAntialiasing(0.046, 0.21),
   clusters: canvasAntialiasing(0.034, 0.21),
   "fill-pattern": canvasAntialiasing(0.013, 0.1),
-  hillshade: { knownGaps: [CANVAS_RELIEF] },
-  "hillshade-terrain": { knownGaps: [CANVAS_RELIEF] },
+  "hillshade-terrain": { knownGaps: [CANVAS_TERRAIN] },
   labels: canvasAntialiasing(0.033, 0.16),
   "line-dash-caps-joins": canvasAntialiasing(0.012, 0.15),
   // The patterns are in phase; their texels are resampled along the line by Canvas's filter.

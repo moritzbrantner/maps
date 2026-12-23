@@ -90,6 +90,19 @@ export async function loadMapsCanvasRelief(packageName?: string): Promise<MapsCa
 export function createCanvasRelief(frames: MapsReliefFramesWasm): MapsCanvasRelief {
   // Least recently drawn first.
   const shaded = new Map<string, ShadedTile>();
+  /** One layer of the frame; its translucent tiles must not add up where they overlap. */
+  let layerContext: OffscreenCanvasRenderingContext2D | null = null;
+
+  function clearedLayer(width: number, height: number) {
+    if (layerContext?.canvas.width !== width || layerContext.canvas.height !== height) {
+      layerContext = new OffscreenCanvas(width, height).getContext("2d");
+    } else {
+      layerContext.setTransform(1, 0, 0, 1, 0, 0);
+      layerContext.clearRect(0, 0, width, height);
+    }
+    layerContext?.setTransform(1, 0, 0, 1, 0, 0);
+    return layerContext;
+  }
 
   function shade(
     [layer, z, x, y]: readonly [number, number, number, number],
@@ -113,6 +126,7 @@ export function createCanvasRelief(frames: MapsReliefFramesWasm): MapsCanvasReli
   return {
     dispose() {
       shaded.clear();
+      layerContext = null;
       frames.free?.();
     },
     draw(context, { camera, devicePixelRatio, margin, moving, subdivisions }) {
@@ -131,6 +145,16 @@ export function createCanvasRelief(frames: MapsReliefFramesWasm): MapsCanvasReli
       let shadedNow = 0;
       let pending = false;
       const drawn = new Set<string>();
+      const { height, width } = context.canvas;
+      let layer = null as { context: OffscreenCanvasRenderingContext2D; index: number } | null;
+      const compositeLayer = () => {
+        if (!layer) return;
+        context.save();
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        context.drawImage(layer.context.canvas, 0, 0);
+        context.restore();
+        layer = null;
+      };
       for (let offset = 0; offset < packed.length; offset += DRAW_STRIDE) {
         const id = [
           packed[offset]!,
@@ -155,8 +179,15 @@ export function createCanvasRelief(frames: MapsReliefFramesWasm): MapsCanvasReli
         shaded.delete(key);
         shaded.set(key, tile);
         drawn.add(key);
+        if (layer?.index !== id[0]) {
+          compositeLayer();
+          const cleared = clearedLayer(width, height);
+          if (!cleared) break;
+          cleared.scale(devicePixelRatio, devicePixelRatio);
+          layer = { context: cleared, index: id[0] };
+        }
         drawCanvasRasterTile(
-          context,
+          layer.context,
           tile.image,
           {
             localNorth: 0,
@@ -171,8 +202,10 @@ export function createCanvasRelief(frames: MapsReliefFramesWasm): MapsCanvasReli
           viewport,
           devicePixelRatio,
           subdivisions,
+          true,
         );
       }
+      compositeLayer();
       for (const key of shaded.keys()) {
         if (shaded.size <= drawn.size + SHADED_CACHE_TILES) break;
         if (!drawn.has(key)) shaded.delete(key);

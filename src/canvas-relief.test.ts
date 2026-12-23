@@ -25,6 +25,7 @@ function setup() {
     uploadDemTile: vi.fn(),
   };
   const context = {
+    canvas: { height: 420, width: 420 },
     drawImage: vi.fn(),
     restore() {},
     save() {},
@@ -34,6 +35,7 @@ function setup() {
   const render = (tiles: number[][], moving = false) => {
     plan = tiles;
     context.drawImage.mockClear();
+    replaced.length = 0;
     frames.shade.mockClear();
     const pending = relief.draw(context as never, {
       camera,
@@ -43,13 +45,17 @@ function setup() {
       subdivisions: 8,
     });
     return {
-      drawn: context.drawImage.mock.calls.length,
+      composited: context.drawImage.mock.calls.length,
+      drawn: replaced.filter((operation) => operation === "copy").length,
       pending,
       shaded: frames.shade.mock.calls.map(([, , x]) => x),
     };
   };
   return { frames, relief, render };
 }
+
+/** The composite operation of every image drawn on an offscreen canvas. */
+const replaced: string[] = [];
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -60,7 +66,24 @@ beforeEach(() => {
         readonly height: number,
       ) {}
       getContext() {
-        return { canvas: this, drawImage() {}, putImageData() {} };
+        const saved: string[] = [];
+        const context = {
+          beginPath() {},
+          canvas: this,
+          clearRect() {},
+          clip() {},
+          closePath() {},
+          drawImage: () => replaced.push(context.globalCompositeOperation),
+          globalCompositeOperation: "source-over",
+          lineTo() {},
+          moveTo() {},
+          putImageData() {},
+          restore: () => (context.globalCompositeOperation = saved.pop()!),
+          save: () => saved.push(context.globalCompositeOperation),
+          scale() {},
+          setTransform() {},
+        };
+        return context;
       }
     },
   );
@@ -74,16 +97,24 @@ afterEach(() => {
 describe("Canvas relief (#470)", () => {
   test("shades a tile once and draws it again from its pixels", () => {
     const { frames, render } = setup();
-    expect(render([draw(1)])).toEqual({ drawn: 1, pending: false, shaded: [1] });
+    expect(render([draw(1)])).toEqual({ composited: 1, drawn: 1, pending: false, shaded: [1] });
     expect(frames.plan).toHaveBeenCalledWith(9, 47, 8, 0, 0, 400, 400, 10);
-    expect(render([draw(1)])).toEqual({ drawn: 1, pending: false, shaded: [] });
+    expect(render([draw(1)])).toEqual({ composited: 1, drawn: 1, pending: false, shaded: [] });
+  });
+
+  test("assembles each layer on its own canvas, so overlaps do not add up", () => {
+    const { render } = setup();
+    const second = draw(1);
+    second[0] = 1;
+    expect(render([draw(1), second])).toMatchObject({ composited: 2, drawn: 2 });
+    expect(render([draw(1), draw(1)])).toMatchObject({ composited: 1, drawn: 2 });
   });
 
   test("spreads many tiles over frames and asks for the next one", () => {
     const { render } = setup();
     const tiles = [1, 2, 3, 4].map((x) => draw(x));
-    expect(render(tiles)).toEqual({ drawn: 2, pending: true, shaded: [1, 2] });
-    expect(render(tiles)).toEqual({ drawn: 4, pending: false, shaded: [3, 4] });
+    expect(render(tiles)).toEqual({ composited: 1, drawn: 2, pending: true, shaded: [1, 2] });
+    expect(render(tiles)).toEqual({ composited: 1, drawn: 4, pending: false, shaded: [3, 4] });
   });
 
   test("keeps a tile's old pixels while it waits to be shaded again", () => {
@@ -91,7 +122,7 @@ describe("Canvas relief (#470)", () => {
     const tiles = (revision: number) => [1, 2, 3].map((x) => draw(x, { revision }));
     render(tiles(1));
     render(tiles(1));
-    expect(render(tiles(2))).toEqual({ drawn: 3, pending: true, shaded: [1, 2] });
+    expect(render(tiles(2))).toEqual({ composited: 1, drawn: 3, pending: true, shaded: [1, 2] });
   });
 
   test("turns the light only once the camera rests", () => {

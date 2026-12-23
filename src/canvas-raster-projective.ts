@@ -29,6 +29,8 @@ export type CanvasRasterTriangle = readonly [
   CanvasRasterVertex,
 ];
 
+type TileContext = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
 type CanvasViewport = {
   height: number;
   width: number;
@@ -284,7 +286,7 @@ export function projectTile(
 
 /** Clips to the ground: a GPU cuts it at the far plane, on whole pixels. */
 export function clipToGround(
-  context: CanvasRenderingContext2D,
+  context: TileContext,
   renderCamera: MapsRasterRenderCamera,
   viewport: CanvasViewport,
   devicePixelRatio: number,
@@ -299,7 +301,7 @@ export function clipToGround(
 
 /** Clips to a convex piece of the ground, reaching over its neighbours' antialiased edges. */
 export function clipToPiece(
-  context: CanvasRenderingContext2D,
+  context: TileContext,
   points: readonly CanvasRasterScreenPoint[],
   devicePixelRatio: number,
 ) {
@@ -307,13 +309,18 @@ export function clipToPiece(
 }
 
 export function drawCanvasRasterTile(
-  context: CanvasRenderingContext2D,
+  context: TileContext,
   image: CanvasImageSource & { height: number; width: number },
   placement: RasterSquare,
   renderCamera: MapsRasterRenderCamera,
   viewport: CanvasViewport,
   devicePixelRatio: number,
   subdivisions: number,
+  /**
+   * For a translucent image on a canvas of its own: pieces and tiles overlap at their edges, and
+   * there each replaces what it covers instead of adding to it.
+   */
+  replace = false,
 ): boolean {
   if (!Number.isFinite(devicePixelRatio) || devicePixelRatio <= 0) return false;
 
@@ -326,6 +333,7 @@ export function drawCanvasRasterTile(
       corners.topRight,
       corners.bottomLeft,
       devicePixelRatio,
+      replace,
     );
   }
 
@@ -341,6 +349,7 @@ export function drawCanvasRasterTile(
   const source = clampedTile(image);
   let drawn = false;
   context.save();
+  if (replace) context.globalCompositeOperation = "copy";
   clipToGround(context, renderCamera, viewport, devicePixelRatio);
   for (const triangle of triangles) {
     drawn = drawRasterTriangle(context, source, triangle, devicePixelRatio) || drawn;
@@ -452,7 +461,7 @@ export function expandConvexPolygon(
   });
 }
 
-function clipTo(context: CanvasRenderingContext2D, points: readonly CanvasRasterScreenPoint[]) {
+function clipTo(context: TileContext, points: readonly CanvasRasterScreenPoint[]) {
   context.beginPath();
   points.forEach((point, index) => {
     if (index === 0) context.moveTo(point.x, point.y);
@@ -486,12 +495,13 @@ function isAffineQuad(
 }
 
 function drawAffineRasterTile(
-  context: CanvasRenderingContext2D,
+  context: TileContext,
   image: CanvasImageSource & { height: number; width: number },
   topLeft: CanvasRasterScreenPoint,
   topRight: CanvasRasterScreenPoint,
   bottomLeft: CanvasRasterScreenPoint,
   devicePixelRatio: number,
+  replace: boolean,
 ) {
   if (image.width <= 0 || image.height <= 0) return false;
 
@@ -502,10 +512,11 @@ function drawAffineRasterTile(
   if (![a, b, c, d, topLeft.x, topLeft.y].every(Number.isFinite)) return false;
 
   // A turned tile's edges are antialiased across pixels; north-up ones follow the pixel grid.
-  const turned = Math.abs(b) > 1e-9 || Math.abs(c) > 1e-9;
-  const source = turned ? clampedTile(image) : { image, offset: 0 };
+  const overlaps = replace || Math.abs(b) > 1e-9 || Math.abs(c) > 1e-9;
+  const source = overlaps ? clampedTile(image) : { image, offset: 0 };
   context.save();
-  if (turned) {
+  if (replace) context.globalCompositeOperation = "copy";
+  if (overlaps) {
     const bottomRight = {
       x: topRight.x + bottomLeft.x - topLeft.x,
       y: topRight.y + bottomLeft.y - topLeft.y,
@@ -526,7 +537,7 @@ function drawAffineRasterTile(
 }
 
 function drawRasterTriangle(
-  context: CanvasRenderingContext2D,
+  context: TileContext,
   source: ClampedTile,
   triangle: CanvasRasterTriangle,
   devicePixelRatio: number,
