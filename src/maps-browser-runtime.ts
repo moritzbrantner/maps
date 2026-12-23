@@ -42,6 +42,7 @@ import {
   drawCanvasRasterTile,
   projectAffineTile,
 } from "./canvas-raster-projective";
+import { loadMapsCanvasRelief, type MapsCanvasRelief } from "./canvas-relief";
 import { loadMapsCanvasStyleLayers, type MapsCanvasStyleLayers } from "./canvas-style-layers-wasm";
 import { fadeRasterPlacements } from "./raster-tile-transition";
 import {
@@ -1369,6 +1370,12 @@ function applySurfaceGeometry(targets: HTMLCanvasElement[], margin: number) {
   };
 }
 
+/** The relief calls the wgpu renderer and the Canvas2D fallback share (#470). */
+type ReliefBackend = Pick<
+  MapsWgpuBaseMapRenderer,
+  "reliefRequests" | "setReliefStyle" | "uploadDemTile" | "uploadReliefRaster"
+>;
+
 /** The style-layer calls the wgpu renderer and the Canvas2D fallback share (#346). */
 type StyleLayerBackend = Pick<
   MapsCanvasStyleLayers,
@@ -1678,17 +1685,57 @@ function createFrameSynchronizer({
 
   // Relief tiles (#324): the renderer plans which raster-dem (and, under terrain, raster)
   // tiles each frame needs, as MapLibre's tile managers do; the host fetches them.
+  // The Canvas fallback plans its own hillshade (#470).
+  let canvasRelief: MapsCanvasRelief | null = null;
+  let canvasReliefLoad: Promise<void> | null = null;
+  function reliefBackend(): ReliefBackend | null {
+    return renderer() ?? canvasRelief;
+  }
+  function ensureCanvasRelief() {
+    if (canvasRelief || renderer() || !relief()) return;
+    canvasReliefLoad ??= loadMapsCanvasRelief(wasmPackage).then(
+      (loaded) => {
+        if (disposed) {
+          loaded.dispose();
+          return;
+        }
+        canvasRelief = loaded;
+        configureRelief();
+        requestRender();
+      },
+      (error) => {
+        reliefDirty = false;
+        publishPendingTiles();
+        onError(
+          new Error(
+            `Canvas2D fallback cannot draw hillshade: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          ),
+        );
+      },
+    );
+  }
   const reliefLoads = new Map<string, AbortController>();
   const reliefFailures = new Set<string>();
   let reliefStyle: string | null = null;
+  let reliefStyleBackend: ReliefBackend | null = null;
   /** An upload not yet rendered: the next frame may want more tiles. */
   let reliefDirty = false;
   function configureRelief() {
-    const current = renderer();
-    if (!current?.setReliefStyle) return;
     const style = relief()?.style ?? "";
-    if (style === reliefStyle) return;
+    const current = reliefBackend();
+    if (!current?.setReliefStyle) {
+      // Not drawn until the fallback's relief has loaded.
+      if (!renderer() && style !== "" && !canvasReliefLoad) {
+        reliefDirty = true;
+        ensureCanvasRelief();
+      }
+      return;
+    }
+    if (style === reliefStyle && current === reliefStyleBackend) return;
     reliefStyle = style;
+    reliefStyleBackend = current;
     for (const load of reliefLoads.values()) load.abort();
     reliefLoads.clear();
     reliefFailures.clear();
@@ -1702,7 +1749,7 @@ function createFrameSynchronizer({
   configureRelief();
 
   /** Fetches the relief tiles the last frame asked for. */
-  function syncRelief(current: MapsWgpuBaseMapRenderer) {
+  function syncRelief(current: ReliefBackend) {
     const spec = relief();
     reliefDirty = false;
     if (!spec || !current.reliefRequests) {
@@ -1720,12 +1767,12 @@ function createFrameSynchronizer({
       const url = buildRasterTileUrl(source.url, tile);
       const upload = source.dem
         ? loadDemTile(url, abort.signal).then(({ rgba, size }) => {
-            if (abort.signal.aborted || renderer() !== current) return;
+            if (abort.signal.aborted || reliefBackend() !== current) return;
             current.uploadDemTile!(id, tile, size, rgba);
           })
         : loadTile(url, tile, abort.signal).then((image) => {
-            if (!abort.signal.aborted && renderer() === current) {
-              current.uploadReliefRaster!(tile, image);
+            if (!abort.signal.aborted && reliefBackend() === current) {
+              current.uploadReliefRaster?.(tile, image);
             }
             image.close();
           });
@@ -2184,6 +2231,8 @@ function createFrameSynchronizer({
     cancelRendererRetry();
     frameStats = null;
     const started = performance.now();
+    configureRelief();
+    let shading = false;
     const drawnTiles = drawCanvasFrame(
       fallbackCanvas,
       images,
@@ -2191,7 +2240,28 @@ function createFrameSynchronizer({
       margin,
       viewportOnly,
       { style: tilesetStyle(), tile: (key) => vectors.get(key)?.pixels ?? null },
+      (context, devicePixelRatio, subdivisions) => {
+        if (!canvasRelief || !relief()) return;
+        try {
+          shading = canvasRelief.draw(context, {
+            camera: frame.camera,
+            devicePixelRatio,
+            margin,
+            moving: viewportOnly,
+            subdivisions,
+          });
+        } catch (error) {
+          onError(error);
+        }
+      },
     );
+    if (canvasRelief && relief()) {
+      syncRelief(canvasRelief);
+      if (shading) {
+        reliefDirty = true;
+        publishPendingTiles();
+      }
+    }
     let crossFading = false;
     if (canvasStyleLayers) {
       try {
@@ -2216,7 +2286,7 @@ function createFrameSynchronizer({
     retainRenderedFrame(frame, viewportOnly);
     setDrawnTiles(drawnTiles);
     // Patterns cross-fade for 300 ms after an integer zoom is crossed (#323).
-    if (fading || crossFading) requestRender();
+    if (fading || crossFading || shading) requestRender();
   }
 
   function recordFrameStats(currentRenderer: MapsWgpuBaseMapRenderer) {
@@ -2635,6 +2705,8 @@ function createFrameSynchronizer({
       vectors.clear();
       canvasStyleLayers?.dispose();
       canvasStyleLayers = null;
+      canvasRelief?.dispose();
+      canvasRelief = null;
       fallbackCanvas.removeEventListener("contextrestored", restoreCanvasFrame);
       cancelSettle();
       cancelRendererRetry();
@@ -2848,6 +2920,11 @@ function drawCanvasFrame(
     style: MapsVectorBasemapStyle | undefined;
     tile(key: string): ShortbreadTilePixels | null;
   },
+  drawRelief: (
+    context: CanvasRenderingContext2D,
+    devicePixelRatio: number,
+    subdivisions: number,
+  ) => void,
 ) {
   const context = canvas.getContext("2d");
   if (!context) return 0;
@@ -2923,6 +3000,7 @@ function drawCanvasFrame(
     }
     context.globalAlpha = 1;
   }
+  drawRelief(context, ratio, subdivisions);
   // Layers above the basemap have their own canvas on top, so the fog does not reach them.
   if (frame.fog) drawCanvasFog(context, frame.fog, viewport.width, margin);
 

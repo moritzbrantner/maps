@@ -12,6 +12,7 @@
 //! new exports behind `wgpu-base-map` only when they need the GPU device.
 
 mod engine_scenario;
+mod relief_frames;
 mod retained_frame;
 mod retained_points;
 mod retained_polygons;

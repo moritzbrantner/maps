@@ -202,6 +202,10 @@ describe("Canvas Tileset basemap painting", () => {
       const strokes: { path: RecordedPath; transform: number[]; width: number }[] = [];
       let path = new RecordedPath();
       let transform = [1, 0, 0, 1, 0, 0];
+      const onScreen = (x: number, y: number): [number, number] => {
+        const [a, b, c, d, e, f] = transform;
+        return [a! * x + c! * y + e!, b! * x + d! * y + f!];
+      };
       const context = {
         beginPath: () => (path = new RecordedPath()),
         clip() {},
@@ -209,9 +213,10 @@ describe("Canvas Tileset basemap painting", () => {
         fill: () => pieces.push({ color: context.fillStyle, path }),
         fillRect() {},
         fillStyle: "",
-        lineTo: (x: number, y: number) => path.lineTo(x, y),
+        // As a canvas does: a point takes the transform in force when it is added.
+        lineTo: (x: number, y: number) => path.lineTo(...onScreen(x, y)),
         lineWidth: 0,
-        moveTo: (x: number, y: number) => path.moveTo(x, y),
+        moveTo: (x: number, y: number) => path.moveTo(...onScreen(x, y)),
         rect() {},
         restore() {},
         save() {},
@@ -243,11 +248,7 @@ describe("Canvas Tileset basemap painting", () => {
     test("strokes through the exactly projected points, whatever the cell", () => {
       const { strokes } = drawPitched({ lines: [street(100)], polygons: [] });
       expect(strokes).toHaveLength(4);
-      const onScreen = strokes.flatMap(({ path, transform: [a, b, c, d] }) =>
-        path.subpaths.flatMap(({ points }) =>
-          points.map(([x, y]) => [a! * x + c! * y, b! * x + d! * y] as const),
-        ),
-      );
+      const onScreen = strokes.flatMap(({ path }) => path.subpaths.flatMap(({ points }) => points));
       // Local y is 100 - 100 * 200 / 512 there, and w is 1 + y / 200.
       const local = 100 - (100 * 200) / 512;
       const w = 1 + local / 200;

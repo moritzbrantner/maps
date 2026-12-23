@@ -412,6 +412,8 @@ function strokeProjected(
     const [a, b, c, d] = linear;
     const determinant = a * d - b * c;
     if (!(Math.abs(determinant) > 1e-12)) continue;
+    const ratio = devicePixelRatio;
+    context.setTransform(a * ratio, b * ratio, c * ratio, d * ratio, 0, 0);
     context.beginPath();
     for (const piece of pieces) {
       piece.forEach(({ x, y }, index) => {
@@ -422,7 +424,6 @@ function strokeProjected(
         else context.lineTo(localX, localY);
       });
     }
-    context.setTransform(...(linear.map((value) => value * devicePixelRatio) as [number, number, number, number]), 0, 0);
     context.stroke();
   }
   context.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);

@@ -8,6 +8,7 @@
 
 mod covering;
 mod dem;
+mod shade;
 mod style;
 mod transform;
 
@@ -18,6 +19,9 @@ pub use covering::{
     covering_tiles_within,
 };
 pub use dem::{DemData, DemEncoding};
+pub use shade::{
+    LOG2_WORLD_WIDTH, MAX_LIGHTS, light_rotation, shade_hillshade_tile, tile_latitudes,
+};
 pub use style::{
     HillshadeLayer, HillshadeLight, HillshadeMethod, ReliefStyle, TerrainSpec, TileSourceSpec,
 };

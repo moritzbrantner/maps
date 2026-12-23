@@ -12,6 +12,12 @@ export type CanvasRasterScreenPoint = {
   y: number;
 };
 
+/** A tile's square in the local axes of its camera: x east, y north. */
+export type RasterSquare = Pick<
+  MapsRasterTilePlacement,
+  "localNorth" | "localSize" | "localWest"
+>;
+
 export type CanvasRasterVertex = CanvasRasterScreenPoint & {
   sourceX: number;
   sourceY: number;
@@ -77,7 +83,7 @@ export function projectRasterLocalPoint(
 export function buildCanvasRasterTriangles(
   imageWidth: number,
   imageHeight: number,
-  placement: MapsRasterTilePlacement,
+  placement: RasterSquare,
   renderCamera: MapsRasterRenderCamera,
   viewport: CanvasViewport,
   subdivisions: number,
@@ -154,7 +160,7 @@ export function alignRasterPlacement(
 
 /** The tile's screen corners when the camera maps it without perspective, else `null`. */
 export function projectAffineTile(
-  placement: MapsRasterTilePlacement,
+  placement: RasterSquare,
   renderCamera: MapsRasterRenderCamera,
   viewport: CanvasViewport,
 ) {
@@ -207,7 +213,7 @@ export type TileProjection = {
 
 /** The camera over one tile as a homography, or `null` when no part of it is in front. */
 export function projectTile(
-  placement: MapsRasterTilePlacement,
+  placement: RasterSquare,
   { viewProjection: m }: MapsRasterRenderCamera,
   viewport: CanvasViewport,
   size: number,
@@ -303,7 +309,7 @@ export function clipToPiece(
 export function drawCanvasRasterTile(
   context: CanvasRenderingContext2D,
   image: CanvasImageSource & { height: number; width: number },
-  placement: MapsRasterTilePlacement,
+  placement: RasterSquare,
   renderCamera: MapsRasterRenderCamera,
   viewport: CanvasViewport,
   devicePixelRatio: number,
