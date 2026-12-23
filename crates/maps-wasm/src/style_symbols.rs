@@ -111,6 +111,16 @@ pub(crate) enum StyleDraw {
     },
 }
 
+impl StyleDraw {
+    /// Whether MapLibre drapes the layer on the ground, under the fog.
+    pub(crate) fn is_draped(&self) -> bool {
+        matches!(
+            self,
+            Self::Lines { .. } | Self::Fills { .. } | Self::FillOutlines { .. }
+        )
+    }
+}
+
 /// Where the frame draws: the render surface (viewport plus `margin` on every side).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct StyleSurface {
@@ -1040,7 +1050,7 @@ impl StyleSymbols {
                                 }
                             }
                             let halo = bucket.sdf_icons && state.icon_halo;
-                            for mode in halo_passes(halo, state.icon_halo_pass) {
+                            for mode in halo_passes(halo, false) {
                                 for quad in &quads {
                                     quad.push(
                                         &mut frame.glyphs,

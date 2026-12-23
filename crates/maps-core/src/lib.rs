@@ -85,7 +85,7 @@ pub use scenario::{
     EngineScenarioObservation, ProjectionObservation, ViewportObservation,
     VisibleBoundsObservation, execute_engine_scenario, execute_engine_scenario_json,
 };
-pub use sky::{SkyPaint, SkyPass, SkyStyle, sky_pass};
+pub use sky::{FogPass, SkyPaint, SkyPass, SkyStyle, fog_pass, sky_pass};
 pub use vector_bucket::{
     VECTOR_FILL_PAINT_ORDER, VECTOR_LINE_GROUP_COUNT, VectorBasemapStyleClass, VectorFillVertex,
     VectorLineVertex, VectorTileBuckets, VectorTilePlacement, build_shortbread_buckets,

@@ -35,6 +35,14 @@
   turned raster maps no longer show a wireframe of tile and triangle edges, and pitched tiles
   reach the far edge and stop at the horizon. Under pitch, circles, strokes and line patterns
   shrink with distance.
+- `flatRuntime="maps"` follows MapLibre 6.23 (#533), which the package now uses. A style's
+  `sky` also draws fog over the ground: `fog-color`, `fog-ground-blend` and
+  `horizon-fog-blend` are read as MapLibre does, fading in between 60° and 70° of pitch. A
+  style with a `sky` but no fog properties gets MapLibre's default white fog;
+  `"fog-ground-blend": 1` turns it off. On WebGPU the fog lies over the basemap, fill and line
+  layers and under circles and symbols; on Canvas it covers the basemap only. Terrain has no
+  fog yet (#352). Icon halos draw in one pass with their icons, so an overlapping icon covers
+  its neighbour's halo.
 - `flyTo` animates on `flatRuntime="maps"` (#433). The first-party runtime no longer jumps:
   it follows MapLibre's `flyTo` path (van Wijk & Nuij zoom-out/zoom-back curve, default
   curve 1.42 and speed 1.2, default ease; shortest path across the antimeridian and for the

@@ -22,7 +22,7 @@ import {
 } from "./shortbread-tile-paint";
 import type { ShortbreadTilePixels } from "./shortbread-tile-pixels";
 import { createMapsPointerGesture } from "./canvas-flat-gesture";
-import { drawCanvasSky, premultipliedCssColor } from "./canvas-sky";
+import { drawCanvasFog, drawCanvasSky, premultipliedCssColor } from "./canvas-sky";
 import type { CanvasMapLinePiece } from "./canvas-map-renderer";
 import {
   createCanvasSpriteImages,
@@ -2148,6 +2148,7 @@ function createFrameSynchronizer({
         const started = performance.now();
         if (relief()) currentRenderer.setReliefCamera?.(frame.camera);
         currentRenderer.setFrameSky?.(frame.sky ?? null);
+        currentRenderer.setFrameFog?.(frame.fog ?? null);
         currentRenderer.setFrameBackground?.(frame.background ?? null);
         if (tilesetLayers()) currentRenderer.setMapMaxZoom?.(mapMaxZoom());
         const drawnTiles = currentRenderer.render(
@@ -2922,6 +2923,8 @@ function drawCanvasFrame(
     }
     context.globalAlpha = 1;
   }
+  // Layers above the basemap have their own canvas on top, so the fog does not reach them.
+  if (frame.fog) drawCanvasFog(context, frame.fog, viewport.width, margin);
 
   return drawnTiles;
 }

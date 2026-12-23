@@ -1,20 +1,38 @@
-//! The sky band above the horizon line: the frame's first drawing, under the ground (#379).
-//! Fog (#352) composes with the same `maps_core::SkyPaint`.
+//! The style's `sky` on the surface: the band above the horizon line, which is the frame's first
+//! drawing (#379), and the fog over the ground, which follows the last draped layer (#533).
 
-use maps_core::SkyPass;
+use maps_core::{FogPass, SkyPass};
 
-use crate::wgpu_geometry::{SKY_UNIFORM_BYTES, sky_uniform_bytes};
+use crate::wgpu_geometry::{
+    FOG_UNIFORM_BYTES, SKY_UNIFORM_BYTES, fog_uniform_bytes, sky_uniform_bytes,
+};
 
-pub(crate) struct SkyGpu {
+/// A full-surface triangle whose fragment shader reads one uniform.
+struct SurfaceEffect {
     pipeline: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
 }
 
-impl SkyGpu {
-    pub(crate) fn new(device: &wgpu::Device, surface_format: wgpu::TextureFormat) -> Self {
+struct SurfaceEffectDescriptor<'a> {
+    label: &'a str,
+    shader: &'a str,
+    vertex: &'a str,
+    fragment: &'a str,
+    uniform_bytes: usize,
+    blend: Option<wgpu::BlendState>,
+    depth_stencil: Option<wgpu::DepthStencilState>,
+}
+
+impl SurfaceEffect {
+    fn new(
+        device: &wgpu::Device,
+        surface_format: wgpu::TextureFormat,
+        descriptor: SurfaceEffectDescriptor<'_>,
+    ) -> Self {
+        let label = Some(descriptor.label);
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Maps sky uniforms"),
+            label,
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::FRAGMENT,
@@ -27,13 +45,13 @@ impl SkyGpu {
             }],
         });
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Maps sky uniform"),
-            size: SKY_UNIFORM_BYTES as u64,
+            label,
+            size: descriptor.uniform_bytes as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Maps sky uniforms"),
+            label,
             layout: &layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
@@ -41,35 +59,35 @@ impl SkyGpu {
             }],
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Maps sky shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/sky.wgsl").into()),
+            label,
+            source: wgpu::ShaderSource::Wgsl(descriptor.shader.into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Maps sky pipeline"),
+            label,
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Maps sky pipeline"),
+            label,
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
-                entry_point: Some("vs_sky"),
+                entry_point: Some(descriptor.vertex),
                 compilation_options: Default::default(),
                 buffers: &[],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_sky"),
+                entry_point: Some(descriptor.fragment),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: surface_format,
-                    blend: None,
+                    blend: descriptor.blend,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
             primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
+            depth_stencil: descriptor.depth_stencil,
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
@@ -78,6 +96,56 @@ impl SkyGpu {
             pipeline,
             uniform,
             bind_group,
+        }
+    }
+
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
+pub(crate) struct SkyGpu {
+    sky: SurfaceEffect,
+    fog: SurfaceEffect,
+}
+
+impl SkyGpu {
+    /// The fog draws inside the frame's layer pass, so it takes that pass's blend and stencil.
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        surface_format: wgpu::TextureFormat,
+        layer_blend: wgpu::BlendState,
+        layer_stencil: Option<wgpu::DepthStencilState>,
+    ) -> Self {
+        Self {
+            sky: SurfaceEffect::new(
+                device,
+                surface_format,
+                SurfaceEffectDescriptor {
+                    label: "Maps sky",
+                    shader: include_str!("shaders/sky.wgsl"),
+                    vertex: "vs_sky",
+                    fragment: "fs_sky",
+                    uniform_bytes: SKY_UNIFORM_BYTES,
+                    blend: None,
+                    depth_stencil: None,
+                },
+            ),
+            fog: SurfaceEffect::new(
+                device,
+                surface_format,
+                SurfaceEffectDescriptor {
+                    label: "Maps fog",
+                    shader: include_str!("shaders/fog.wgsl"),
+                    vertex: "vs_fog",
+                    fragment: "fs_fog",
+                    uniform_bytes: FOG_UNIFORM_BYTES,
+                    blend: Some(layer_blend),
+                    depth_stencil: layer_stencil,
+                },
+            ),
         }
     }
 
@@ -95,7 +163,7 @@ impl SkyGpu {
         scissor: Option<(u32, u32, u32, u32)>,
     ) {
         queue.write_buffer(
-            &self.uniform,
+            &self.sky.uniform,
             0,
             &sky_uniform_bytes(sky, margin, pixel_ratio),
         );
@@ -118,8 +186,25 @@ impl SkyGpu {
         if let Some((x, y, width, height)) = scissor {
             pass.set_scissor_rect(x, y, width, height);
         }
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.bind_group, &[]);
-        pass.draw(0..3, 0..1);
+        self.sky.draw(&mut pass);
+    }
+
+    /// Uploads the frame's fog for [`Self::draw_fog`].
+    pub(crate) fn prepare_fog(
+        &self,
+        queue: &wgpu::Queue,
+        fog: &FogPass,
+        margin: f64,
+        pixel_ratio: f64,
+    ) {
+        queue.write_buffer(
+            &self.fog.uniform,
+            0,
+            &fog_uniform_bytes(fog, margin, pixel_ratio),
+        );
+    }
+
+    pub(crate) fn draw_fog(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.fog.draw(pass);
     }
 }

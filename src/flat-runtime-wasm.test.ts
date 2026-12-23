@@ -16,6 +16,8 @@ function packedFrame() {
     ...[1, 76, 192, 0.1, 0.2, 0.3, 1, 0.5, 0.5, 0.5, 0.5],
     // constant background present, premultiplied RGBA
     ...[1, 0.25, 0.5, 0.75, 1],
+    // fog present, center y, far y, ground blend, horizon blend, opacity, fog and horizon RGBA
+    ...[1, 300, 70, 0.5, 0.8, 0.25, 0.1, 0.2, 0.3, 1, 0.5, 0.6, 0.7, 1],
     // placements: z, x, y, world copy, local west/north/size, screen x/y/width/height, visible
     ...[7, 127, 77, 0, -10.5, 20.25, 256, 389.5, 279.75, 256, 256, 1],
     ...[7, 0, 77, 1, 245.5, 20.25, 256, 645.5, 279.75, 256, 256, 0],
@@ -39,6 +41,15 @@ describe("decodePackedRasterFrame", () => {
     });
     expect(frame.renderCamera.rasterAlignment).toEqual([-0.25, 0.5]);
     expect(frame.background).toEqual([0.25, 0.5, 0.75, 1]);
+    expect(frame.fog).toEqual({
+      centerY: 300,
+      farY: 70,
+      fogColor: [0.1, 0.2, 0.3, 1],
+      groundBlend: 0.5,
+      horizonBlend: 0.8,
+      horizonColor: [0.5, 0.6, 0.7, 1],
+      opacity: 0.25,
+    });
     expect(frame.sky).toEqual({
       horizonBlend: 192,
       horizonColor: [0.5, 0.5, 0.5, 0.5],
