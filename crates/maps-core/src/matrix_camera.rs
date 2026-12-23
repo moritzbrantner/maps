@@ -174,7 +174,17 @@ impl MapLocalRenderFrame {
     /// unprojection to the authoritative north-up `MapCamera` path.
     #[must_use]
     pub fn unproject(self, screen: ScreenCoordinate) -> Option<GeographicCoordinate> {
-        let [local_x, local_y] = self.unproject_local(screen)?;
+        self.unproject_at_height(screen, 0.0)
+    }
+
+    /// [`Self::unproject`] onto the plane `height` CSS px above the map plane.
+    #[must_use]
+    pub fn unproject_at_height(
+        self,
+        screen: ScreenCoordinate,
+        height: f64,
+    ) -> Option<GeographicCoordinate> {
+        let [local_x, local_y] = self.unproject_local(screen, height)?;
         let flat_screen = ScreenCoordinate {
             x: self.flat_camera.viewport.width * 0.5 + local_x,
             y: self.flat_camera.viewport.height * 0.5 - local_y,
@@ -194,10 +204,13 @@ impl MapLocalRenderFrame {
     pub fn map_plane_scale(self, screen: ScreenCoordinate) -> Option<[f64; 4]> {
         const STEP: f64 = 0.5;
         let at = |dx: f64, dy: f64| {
-            self.unproject_local(ScreenCoordinate {
-                x: screen.x + dx,
-                y: screen.y + dy,
-            })
+            self.unproject_local(
+                ScreenCoordinate {
+                    x: screen.x + dx,
+                    y: screen.y + dy,
+                },
+                0.0,
+            )
         };
         let [left, right, up, down] = [
             at(-STEP, 0.0)?,
@@ -241,7 +254,7 @@ impl MapLocalRenderFrame {
         let mut east = f64::NEG_INFINITY;
         let mut north = f64::NEG_INFINITY;
         for corner in corners {
-            let [x, y] = self.unproject_local(corner)?;
+            let [x, y] = self.unproject_local(corner, 0.0)?;
             west = west.min(x);
             east = east.max(x);
             south = south.min(y);
@@ -263,7 +276,7 @@ impl MapLocalRenderFrame {
         })
     }
 
-    fn unproject_local(self, screen: ScreenCoordinate) -> Option<[f64; 2]> {
+    fn unproject_local(self, screen: ScreenCoordinate, plane: f64) -> Option<[f64; 2]> {
         if !screen.x.is_finite() || !screen.y.is_finite() {
             return None;
         }
@@ -288,7 +301,7 @@ impl MapLocalRenderFrame {
             return None;
         }
 
-        let factor = -ray_start[2] / delta[2];
+        let factor = (plane - ray_start[2]) / delta[2];
         if !factor.is_finite() || factor < 0.0 {
             return None;
         }
@@ -471,7 +484,11 @@ mod tests {
 
         // A finite difference of the authoritative unprojection agrees.
         let frame = pitched.local_render_frame().unwrap();
-        let local = |x: f64, y: f64| frame.unproject_local(ScreenCoordinate { x, y }).unwrap();
+        let local = |x: f64, y: f64| {
+            frame
+                .unproject_local(ScreenCoordinate { x, y }, 0.0)
+                .unwrap()
+        };
         let [x0, y0] = local(400.0, 99.95);
         let [x1, y1] = local(400.0, 100.05);
         let measured = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt() / 0.1;

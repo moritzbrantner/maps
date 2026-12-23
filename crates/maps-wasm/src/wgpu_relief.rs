@@ -596,6 +596,26 @@ impl ReliefGpu {
         self.planner.project_on_ground([world.x, world.y], zoom)
     }
 
+    /// See [`ReliefPlanner::hold_elevation`].
+    pub(crate) fn hold_elevation(&mut self, held: bool) {
+        self.planner.hold_elevation(held);
+    }
+
+    /// See [`ReliefPlanner::anchor_height`].
+    pub(crate) fn anchor_height(&self, point: [f64; 2]) -> f64 {
+        self.planner.anchor_height(point)
+    }
+
+    /// See [`ReliefPlanner::recenter`]; with `zoom` (delta, maximum) for a gesture that zooms
+    /// in, see [`ReliefPlanner::recenter_for_zoom`].
+    pub(crate) fn recenter(&mut self, zoom: Option<(f64, f64)>) -> Option<[f64; 3]> {
+        let center = match zoom {
+            Some((delta, max_zoom)) => self.planner.recenter_for_zoom(delta, max_zoom),
+            None => self.planner.recenter(),
+        }?;
+        Some([center.longitude, center.latitude, center.zoom])
+    }
+
     /// Where a viewport point (CSS px) meets the terrain of the last frame, in degrees.
     pub(crate) fn unproject(&self, point: [f64; 2]) -> Option<[f64; 2]> {
         let [x, y] = self.planner.raycast(point)?.mercator;

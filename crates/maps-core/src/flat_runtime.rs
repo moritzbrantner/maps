@@ -15,7 +15,8 @@ use crate::{
     SkyPaint, SkyPass, SkyStyle, TileId, ViewportSize, WorldCoordinate, fog_pass,
     parse_background_color, project_web_mercator, sky_pass,
     terrain::{
-        CoveringBudget, CoveringOptions, TerrainCamera, TerrainTransform, covering_tiles_within,
+        CoveringBudget, CoveringOptions, TerrainCamera, TerrainTransform,
+        circumference_at_latitude, covering_tiles_within,
     },
     unproject_web_mercator,
 };
@@ -223,6 +224,7 @@ pub struct FlatRasterRuntime {
     sky: SkyStyle,
     background: Option<[f32; 4]>,
     ground: Option<GroundRelief>,
+    anchor_height: f64,
     last_request_camera: MapCamera,
     prefetch_offset: Option<(i64, i64)>,
     tileset: Option<MapsTileset>,
@@ -259,6 +261,7 @@ impl FlatRasterRuntime {
             sky: SkyStyle::default(),
             background: None,
             ground: None,
+            anchor_height: 0.0,
             last_request_camera: camera,
             prefetch_offset: None,
             tileset: None,
@@ -360,6 +363,33 @@ impl FlatRasterRuntime {
                 min: ground.min.min(0.0),
                 max: ground.max.max(0.0),
             });
+    }
+
+    /// How far (m) the point a gesture grabbed on 3D terrain lies above the ground at the camera
+    /// center: pans, zooms and rotations then hold the plane at that height instead of the map
+    /// plane, as MapLibre's `aroundElevation` (#352). 0 is the map plane.
+    pub fn set_anchor_height(&mut self, meters: f64) {
+        self.anchor_height = if meters.is_finite() { meters } else { 0.0 };
+    }
+
+    /// The location under a screen point on the plane gestures hold; see
+    /// [`Self::set_anchor_height`].
+    fn unproject_anchor(
+        &self,
+        camera: MapCamera,
+        screen: ScreenCoordinate,
+    ) -> Option<GeographicCoordinate> {
+        if self.anchor_height == 0.0 {
+            return if is_flat_camera(camera) {
+                camera.unproject_screen(screen)
+            } else {
+                camera.unproject_screen_matrix(screen)
+            };
+        }
+        let pixels_per_meter = camera.world_size()? / circumference_at_latitude(camera.latitude);
+        camera
+            .local_render_frame()?
+            .unproject_at_height(screen, self.anchor_height * pixels_per_meter)
     }
 
     /// Replaces the constant background; see [`parse_background_color`].
@@ -512,7 +542,7 @@ impl FlatRasterRuntime {
         }
 
         validate_camera(self.camera)?;
-        if is_flat_camera(self.camera) {
+        if is_flat_camera(self.camera) && self.anchor_height == 0.0 {
             return self.pan_by_pixels(current.x - previous.x, current.y - previous.y);
         }
         if !self.is_on_ground(previous) || !self.is_on_ground(current) {
@@ -520,12 +550,10 @@ impl FlatRasterRuntime {
         }
 
         let previous_ground = self
-            .camera
-            .unproject_screen_matrix(previous)
+            .unproject_anchor(self.camera, previous)
             .ok_or(FlatRasterRuntimeError::UnsupportedCamera)?;
         let current_ground = self
-            .camera
-            .unproject_screen_matrix(current)
+            .unproject_anchor(self.camera, current)
             .ok_or(FlatRasterRuntimeError::UnsupportedCamera)?;
         let previous_world =
             project_web_mercator(previous_ground.longitude, previous_ground.latitude)
@@ -569,7 +597,7 @@ impl FlatRasterRuntime {
         }
 
         validate_camera(self.camera)?;
-        if is_flat_camera(self.camera) {
+        if is_flat_camera(self.camera) && self.anchor_height == 0.0 {
             let anchor = self
                 .camera
                 .unproject_screen(screen)
@@ -603,8 +631,7 @@ impl FlatRasterRuntime {
             );
         }
         let anchor = self
-            .camera
-            .unproject_screen_matrix(screen)
+            .unproject_anchor(self.camera, screen)
             .ok_or(FlatRasterRuntimeError::UnsupportedCamera)?;
         let provisional = MapCamera::new(
             self.camera.longitude,
@@ -616,8 +643,8 @@ impl FlatRasterRuntime {
         )
         .ok_or(FlatRasterRuntimeError::InvalidCamera)?;
         validate_camera(provisional)?;
-        let provisional_anchor = provisional
-            .unproject_screen_matrix(screen)
+        let provisional_anchor = self
+            .unproject_anchor(provisional, screen)
             .ok_or(FlatRasterRuntimeError::UnsupportedCamera)?;
         let anchor_world = project_web_mercator(anchor.longitude, anchor.latitude)
             .ok_or(FlatRasterRuntimeError::InvalidCamera)?;
@@ -667,7 +694,9 @@ impl FlatRasterRuntime {
             );
         }
 
-        let anchor = self.unproject_screen(screen)?;
+        let anchor = self
+            .unproject_anchor(self.camera, screen)
+            .ok_or(FlatRasterRuntimeError::UnsupportedCamera)?;
         let provisional = MapCamera::new(
             self.camera.longitude,
             self.camera.latitude,
@@ -678,12 +707,9 @@ impl FlatRasterRuntime {
         )
         .ok_or(FlatRasterRuntimeError::InvalidCamera)?;
         validate_camera(provisional)?;
-        let provisional_anchor = if is_flat_camera(provisional) {
-            provisional.unproject_screen(screen)
-        } else {
-            provisional.unproject_screen_matrix(screen)
-        }
-        .ok_or(FlatRasterRuntimeError::UnsupportedCamera)?;
+        let provisional_anchor = self
+            .unproject_anchor(provisional, screen)
+            .ok_or(FlatRasterRuntimeError::UnsupportedCamera)?;
         let anchor_world = project_web_mercator(anchor.longitude, anchor.latitude)
             .ok_or(FlatRasterRuntimeError::InvalidCamera)?;
         let provisional_anchor_world =
@@ -2448,6 +2474,69 @@ mod tests {
         // Raster tiles fade in over their ancestor.
         assert!(ancestors_drawn(false));
         assert!(!ancestors_drawn(true));
+    }
+
+    #[test]
+    fn gestures_hold_a_point_above_the_map_plane() {
+        // Where a location 1200 m above the center is on screen.
+        let height = 1_200.0;
+        let on_screen = |runtime: &FlatRasterRuntime, at: GeographicCoordinate| {
+            let camera = runtime.camera();
+            let frame = camera.local_render_frame().unwrap();
+            let pixels =
+                height * camera.world_size().unwrap() / circumference_at_latitude(camera.latitude);
+            let flat = MapCamera::new(
+                camera.longitude,
+                camera.latitude,
+                camera.zoom,
+                0.0,
+                0.0,
+                camera.viewport,
+            )
+            .unwrap()
+            .project_screen(at.longitude, at.latitude)
+            .unwrap();
+            let [x, y] = [flat.x - 360.0, 240.0 - flat.y];
+            let m = frame.view_projection_elements().map(f64::from);
+            let row = |r: usize| m[r] * x + m[4 + r] * y + m[8 + r] * pixels + m[12 + r];
+            [
+                (row(0) / row(3) + 1.0) * 360.0,
+                (1.0 - row(1) / row(3)) * 240.0,
+            ]
+        };
+        for pitch in [0.0, 55.0] {
+            let grab = ScreenCoordinate { x: 200.0, y: 330.0 };
+            let start = |anchored: bool| {
+                let mut runtime = runtime_with_camera([9.0, 47.2], 11.0, 20.0, pitch, 720.0, 480.0);
+                runtime.set_anchor_height(if anchored { height } else { 0.0 });
+                runtime
+            };
+            let grabbed = start(true)
+                .unproject_anchor(start(true).camera(), grab)
+                .unwrap();
+            let near = |actual: [f64; 2], expected: [f64; 2]| {
+                (actual[0] - expected[0]).hypot(actual[1] - expected[1]) < 0.05
+            };
+            assert!(near(on_screen(&start(true), grabbed), [200.0, 330.0]));
+
+            let target = ScreenCoordinate { x: 420.0, y: 260.0 };
+            let mut panned = start(true);
+            panned.pan_between_screen_points(grab, target).unwrap();
+            assert!(
+                near(on_screen(&panned, grabbed), [420.0, 260.0]),
+                "pitch {pitch}"
+            );
+            let mut flat = start(false);
+            flat.pan_between_screen_points(grab, target).unwrap();
+            assert!(!near(on_screen(&flat, grabbed), [420.0, 260.0]));
+
+            let mut zoomed = start(true);
+            zoomed.zoom_about(0.7, grab, 0.0, 22.0).unwrap();
+            assert!(near(on_screen(&zoomed, grabbed), [200.0, 330.0]));
+            let mut turned = start(true);
+            turned.rotate_about(35.0, grab).unwrap();
+            assert!(near(on_screen(&turned, grabbed), [200.0, 330.0]));
+        }
     }
 
     #[test]

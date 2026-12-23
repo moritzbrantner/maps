@@ -266,6 +266,11 @@ impl BoundedFlatRasterRuntime {
         self.inner.set_background_style(json)
     }
 
+    /// See [`FlatRasterRuntime::set_anchor_height`].
+    pub fn set_anchor_height(&mut self, meters: f64) {
+        self.inner.set_anchor_height(meters);
+    }
+
     /// See [`FlatRasterRuntime::set_ground_relief`].
     pub fn set_ground_relief(&mut self, ground: Option<GroundRelief>) {
         self.inner.set_ground_relief(ground);

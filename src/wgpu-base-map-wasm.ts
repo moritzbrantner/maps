@@ -215,6 +215,18 @@ export type MapsWgpuBaseMapRenderer = {
   unprojectOnTerrain?(x: number, y: number): [longitude: number, latitude: number] | null;
   /** Viewport points of packed `longitude, latitude` pairs on the last frame's 3D terrain. */
   projectOnTerrain?(coordinates: Float64Array): Float64Array;
+  /** Holds the elevation of the camera center during a gesture over 3D terrain. */
+  holdTerrainElevation?(held: boolean): void;
+  /** Meters the ground under a viewport point lies above the camera center. */
+  terrainAnchorHeight?(x: number, y: number): number;
+  /**
+   * The last frame's view with the camera center back on the ground, `null` when it is there.
+   * A positive `zoomDelta` is that of a gesture about to zoom in.
+   */
+  recenterOnTerrain?(
+    zoomDelta: number,
+    maxZoom: number,
+  ): { center: [longitude: number, latitude: number]; zoom: number } | null;
   /** A decoded `raster-dem` tile: `size × size` straight RGBA. */
   uploadDemTile?(source: string, tile: MapsRasterTileId, size: number, rgba: Uint8Array): void;
   /** A tile of the style raster that terrain tiles draw. */
@@ -322,6 +334,9 @@ type MapsWgpuBaseMapWasmRenderer = {
   reliefRequests(): string[];
   groundRelief(): Float64Array;
   unprojectOnTerrain(x: number, y: number): Float64Array;
+  holdTerrainElevation(held: boolean): void;
+  terrainAnchorHeight(x: number, y: number): number;
+  recenterOnTerrain(zoomDelta: number, maxZoom: number): Float64Array;
   projectOnTerrain(coordinates: Float64Array): Float64Array;
   uploadDemTile(
     source: string,
@@ -666,6 +681,21 @@ export async function loadMapsWgpuBaseMapRenderer(
         assertLive(disposed);
         const [longitude, latitude] = renderer.unprojectOnTerrain(x, y);
         return longitude === undefined || latitude === undefined ? null : [longitude, latitude];
+      },
+      holdTerrainElevation(held) {
+        assertLive(disposed);
+        renderer.holdTerrainElevation(held);
+      },
+      terrainAnchorHeight(x, y) {
+        assertLive(disposed);
+        return renderer.terrainAnchorHeight(x, y);
+      },
+      recenterOnTerrain(zoomDelta, maxZoom) {
+        assertLive(disposed);
+        const [longitude, latitude, zoom] = renderer.recenterOnTerrain(zoomDelta, maxZoom);
+        return longitude === undefined || latitude === undefined || zoom === undefined
+          ? null
+          : { center: [longitude, latitude], zoom };
       },
       projectOnTerrain(coordinates) {
         assertLive(disposed);

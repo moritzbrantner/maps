@@ -691,6 +691,22 @@ export const scenarios: Scenario[] = [
   },
   {
     basemap: "vector",
+    camera: { bearing: 20, center: [8.4, 46.75], pitch: 55, zoom: 10.4 },
+    capability:
+      "pan and scroll zoom over 3D terrain hold the ground they grabbed and end with the center on it",
+    knownGaps: [FRAME_TIME_GAP],
+    name: "terrain-gestures",
+    origin: "Pan and zoom anchors on terrain (#352)",
+    size: MAP_SIZE,
+    steps: [
+      { by: [-160, 90], from: [180, 40], kind: "pan", label: "drag sloping ground right of the center" },
+      { at: [-170, 60], deltaY: -120, kind: "wheel", label: "zoom in on a slope", ticks: 3 },
+      { at: [140, -50], deltaY: 120, kind: "wheel", label: "zoom out from another", ticks: 2 },
+      { by: [90, -120], from: [-150, 100], kind: "pan", label: "drag back up the map" },
+    ],
+  },
+  {
+    basemap: "vector",
     camera: { bearing: 20, center: [8.4, 46.75], pitch: 55, zoom: 8.4 },
     capability:
       "labelled application points standing on 3D terrain, picked with the draped polygons where they are drawn",
@@ -741,6 +757,12 @@ const canvasLanes: Record<string, CanvasLane> = {
   "hillshade-terrain": { knownGaps: [CANVAS_TERRAIN] },
   "terrain-drape": { knownGaps: [CANVAS_TERRAIN] },
   "terrain-symbols": { knownGaps: [CANVAS_TERRAIN] },
+  "terrain-gestures": {
+    knownGaps: [
+      CANVAS_TERRAIN,
+      canvasGap("interaction", "Canvas keeps the ground flat, so gestures hold the flat map plane"),
+    ],
+  },
   "terrain-picking": {
     knownGaps: [
       CANVAS_TERRAIN,
