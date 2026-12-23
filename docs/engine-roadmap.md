@@ -178,7 +178,7 @@ Build advanced capabilities only after the flat-map foundation is strong.
 
 Candidates:
 
-- terrain and DEM processing (raster-dem hillshade and 3D terrain follow MapLibre since #324; sky above the horizon since #379; fog over flat ground since #533; map-plane layers draped on terrain since #352, where terrain fog, lifted symbols and picking follow);
+- terrain and DEM processing (raster-dem hillshade and 3D terrain follow MapLibre since #324; sky above the horizon since #379; fog since #533; draped layers, standing symbols and points, picking, gestures and fog on terrain since #352, where terrain occlusion and color-relief follow);
 - globe projection;
 - 3D extrusion and advanced map-native 3D;
 - offline packages;

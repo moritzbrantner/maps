@@ -59,8 +59,8 @@
   `horizon-fog-blend` are read as MapLibre does, fading in between 60° and 70° of pitch. A
   style with a `sky` but no fog properties gets MapLibre's default white fog;
   `"fog-ground-blend": 1` turns it off. On WebGPU the fog lies over the basemap, fill and line
-  layers and under circles and symbols; on Canvas it covers the basemap only. Terrain has no
-  fog yet (#352). Icon halos draw in one pass with their icons, so an overlapping icon covers
+  layers and under circles and symbols, and covers 3D terrain by its distance (#352); on Canvas
+  it covers the basemap only. Icon halos draw in one pass with their icons, so an overlapping icon covers
   its neighbour's halo.
 - `flyTo` animates on `flatRuntime="maps"` (#433). The first-party runtime no longer jumps:
   it follows MapLibre's `flyTo` path (van Wijk & Nuij zoom-out/zoom-back curve, default
