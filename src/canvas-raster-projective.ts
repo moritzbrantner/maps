@@ -196,6 +196,11 @@ export function projectAffineTile(
 export type TileProjection = {
   /** The part of the points in front of the camera; a cut line can fall into several pieces. */
   clip(points: readonly CanvasRasterScreenPoint[], closed: boolean): CanvasRasterScreenPoint[][];
+  /**
+   * The projection's linear part near a point, as `[a, b, c, d]` of a canvas transform: screen
+   * CSS px per tile unit. `null` behind the camera.
+   */
+  linearAt(x: number, y: number): readonly [number, number, number, number] | null;
   /** Screen CSS px of a point in front of the camera. */
   project(x: number, y: number): CanvasRasterScreenPoint;
 };
@@ -246,6 +251,20 @@ export function projectTile(
         if (visible) pieces.at(-1)!.push(point);
       });
       return pieces.filter((piece) => piece.length >= (closed ? 3 : 2));
+    },
+    linearAt(x, y) {
+      const at = w[0] * x + w[1] * y + w[2];
+      if (at <= HOMOGENEOUS_EPSILON) return null;
+      const [ndcX, ndcY] = [clipX, clipY].map(
+        (axis) => (axis[0] * x + axis[1] * y + axis[2]) / at,
+      ) as [number, number];
+      const [halfWidth, halfHeight] = [viewport.width / 2 / at, viewport.height / 2 / at];
+      return [
+        (clipX[0] - ndcX * w[0]) * halfWidth,
+        -(clipY[0] - ndcY * w[0]) * halfHeight,
+        (clipX[1] - ndcX * w[1]) * halfWidth,
+        -(clipY[1] - ndcY * w[1]) * halfHeight,
+      ];
     },
     project(x, y) {
       const scale = 1 / (w[0] * x + w[1] * y + w[2]);

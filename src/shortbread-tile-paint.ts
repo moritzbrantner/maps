@@ -86,13 +86,32 @@ function addRing(shapes: Shape[], ring: readonly TilePixel[], exterior: boolean)
     const next = ring[(index + 1) % ring.length]!;
     area += point.x * next.y - next.x * point.y;
   }
-  shapes.push({ closed: true, points: area >= 0 === exterior ? ring : [...ring].reverse() });
+  const points = overlapEdges(ring);
+  shapes.push({ closed: true, points: area >= 0 === exterior ? points : points.reverse() });
 }
+
+/** How far a polygon that a tile cut reaches past the edge, in tile units: beyond every clip. */
+const EDGE_OVERLAP = 4;
+
+/**
+ * Carries a ring over each tile edge it lies on. A turned or pitched edge is antialiased, and
+ * two neighbours that both end on it would let the background through as a hairline.
+ */
+function overlapEdges(ring: readonly TilePixel[]): TilePixel[] {
+  const outside = (value: number) =>
+    value <= 0 ? value - EDGE_OVERLAP : value >= SIZE ? value + EDGE_OVERLAP : value;
+  const carry = ({ x, y }: TilePixel) => ({ x: outside(x), y: outside(y) });
+  return ring.flatMap((point, index) => {
+    const next = ring[(index + 1) % ring.length]!;
+    return onSameTileEdge(point, next) ? [point, carry(point), carry(next)] : [point];
+  });
+}
+
+const onSameTileEdge = (a: TilePixel, b: TilePixel) =>
+  (a.x === b.x && (a.x === 0 || a.x === SIZE)) || (a.y === b.y && (a.y === 0 || a.y === SIZE));
 
 /** A ring's outline without the edges a tile cut makes: the polygon continues next door. */
 function addOutline(shapes: Shape[], ring: readonly TilePixel[]) {
-  const onSameTileEdge = (a: TilePixel, b: TilePixel) =>
-    (a.x === b.x && (a.x === 0 || a.x === SIZE)) || (a.y === b.y && (a.y === 0 || a.y === SIZE));
   let points: TilePixel[] | null = null;
   for (let index = 0; index < ring.length; index += 1) {
     const point = ring[index]!;
@@ -129,7 +148,8 @@ function runPath(run: PaintRun) {
 
 /**
  * Vertices a frame may stroke and fill while the camera moves: about 7 ms in software-rendered
- * Chromium, where copying the same tiles' bitmaps takes 5 ms whatever they hold.
+ * Chromium, where copying the same tiles' bitmaps takes 5 ms whatever they hold. Under pitch both
+ * cost several times as much and break even at about the same size.
  */
 const MOTION_VERTEX_BUDGET = 60_000;
 
@@ -266,7 +286,7 @@ export function drawShortbreadTile(
 
 /**
  * Draws the tile's geometry into the frame of a pitched camera. Line widths are CSS px on the
- * map plane, so strokes are laid out in tile units and projected with everything else.
+ * map plane.
  */
 export function drawPitchedShortbreadTile(
   context: CanvasRenderingContext2D,
@@ -288,9 +308,14 @@ export function drawPitchedShortbreadTile(
     ground.map(({ x, y }) => projection.project(x, y)),
     devicePixelRatio,
   );
+  // The background ends on the edge; the tile's polygons reach over it.
   context.fillStyle = BACKGROUND;
   context.globalAlpha = 1;
-  context.fillRect(0, 0, viewport.width, viewport.height);
+  context.beginPath();
+  traceProjected(context, projection, ground);
+  context.fill();
+  context.lineCap = "round";
+  context.lineJoin = "round";
   const painter: RunPainter = {
     fill({ shapes }) {
       context.beginPath();
@@ -302,14 +327,13 @@ export function drawPitchedShortbreadTile(
       context.fill();
     },
     stroke({ shapes }, width) {
-      const halfWidth = (width / 2) * (SIZE / placement.localSize);
-      context.beginPath();
-      for (const { closed, points } of shapes) {
-        for (const piece of projection.clip(points, closed)) {
-          traceProjectedStroke(context, projection, piece, halfWidth);
-        }
-      }
-      context.fill();
+      strokeProjected(
+        context,
+        projection,
+        shapes.flatMap(({ closed, points }) => projection.clip(points, closed)),
+        width * (SIZE / placement.localSize),
+        devicePixelRatio,
+      );
     },
   };
   paint(context, tile, painter, overrides);
@@ -337,47 +361,69 @@ function traceProjected(
   path.closePath();
 }
 
-/** An eight-sided disc: basemap lines are a few px wide. */
-const ROUND = Array.from({ length: 8 }, (_, index) => {
-  const angle = (-index / 8) * 2 * Math.PI;
-  return [Math.cos(angle), Math.sin(angle)] as const;
-});
-/** Cosine of the turn below which two segments leave no visible gap (about 10°). */
-const STRAIGHT = 0.985;
+/** Cells per tile edge: across one, the scale of the ground changes by a few percent. */
+const STROKE_CELLS = 4;
+const CELL = SIZE / STROKE_CELLS;
 
 /**
- * A line with round caps and joins as polygons to fill (nonzero): a strip per segment and a disc
- * at each end and turn, all of one winding, so that overlaps unite.
+ * Strokes lines of `width` tile units on the ground. Every point is projected exactly; the width
+ * follows the ground's linear map around each cell of the tile, so that the browser's own stroke
+ * draws it. One filled outline of the whole run costs seconds in dense tiles.
  */
-function traceProjectedStroke(
-  path: PathTarget,
+function strokeProjected(
+  context: CanvasRenderingContext2D,
   projection: TileProjection,
-  points: readonly TilePixel[],
-  halfWidth: number,
+  lines: readonly (readonly TilePixel[])[],
+  width: number,
+  devicePixelRatio: number,
 ) {
-  let before: readonly [number, number] | null = null;
-  const disc = ({ x, y }: TilePixel) =>
-    traceProjected(
-      path,
-      projection,
-      ROUND.map(([dx, dy]) => ({ x: x + dx * halfWidth, y: y + dy * halfWidth })),
-    );
-  for (let index = 0; index + 1 < points.length; index += 1) {
-    const from = points[index]!;
-    const to = points[index + 1]!;
-    const length = Math.hypot(to.x - from.x, to.y - from.y);
-    if (length === 0) continue;
-    const along = [(to.x - from.x) / length, (to.y - from.y) / length] as const;
-    const x = -along[1] * halfWidth;
-    const y = along[0] * halfWidth;
-    traceProjected(path, projection, [
-      { x: from.x + x, y: from.y + y },
-      { x: to.x + x, y: to.y + y },
-      { x: to.x - x, y: to.y - y },
-      { x: from.x - x, y: from.y - y },
-    ]);
-    if (!before || before[0] * along[0] + before[1] * along[1] < STRAIGHT) disc(from);
-    before = along;
+  const cells = new Map<number, TilePixel[][]>();
+  const cellAt = (value: number) =>
+    Math.min(STROKE_CELLS - 1, Math.max(0, Math.floor(value / CELL)));
+  for (const line of lines) {
+    let current = -1;
+    for (let index = 0; index + 1 < line.length; index += 1) {
+      const from = line[index]!;
+      const to = line[index + 1]!;
+      const steps = Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / CELL) || 1;
+      const at = (step: number) => ({
+        x: from.x + ((to.x - from.x) * step) / steps,
+        y: from.y + ((to.y - from.y) * step) / steps,
+      });
+      for (let step = 0; step < steps; step += 1) {
+        const middle = at(step + 0.5);
+        const cell = cellAt(middle.y) * STROKE_CELLS + cellAt(middle.x);
+        let pieces = cells.get(cell);
+        if (!pieces) cells.set(cell, (pieces = []));
+        if (cell !== current) pieces.push([at(step)]);
+        pieces.at(-1)!.push(at(step + 1));
+        current = cell;
+      }
+    }
   }
-  if (before) disc(points.at(-1)!);
+  context.lineWidth = width;
+  for (const [cell, pieces] of cells) {
+    const linear =
+      projection.linearAt(
+        ((cell % STROKE_CELLS) + 0.5) * CELL,
+        (Math.floor(cell / STROKE_CELLS) + 0.5) * CELL,
+      ) ?? projection.linearAt(pieces[0]![0]!.x, pieces[0]![0]!.y);
+    if (!linear) continue;
+    const [a, b, c, d] = linear;
+    const determinant = a * d - b * c;
+    if (!(Math.abs(determinant) > 1e-12)) continue;
+    context.beginPath();
+    for (const piece of pieces) {
+      piece.forEach(({ x, y }, index) => {
+        const point = projection.project(x, y);
+        const localX = (d * point.x - c * point.y) / determinant;
+        const localY = (a * point.y - b * point.x) / determinant;
+        if (index === 0) context.moveTo(localX, localY);
+        else context.lineTo(localX, localY);
+      });
+    }
+    context.setTransform(...(linear.map((value) => value * devicePixelRatio) as [number, number, number, number]), 0, 0);
+    context.stroke();
+  }
+  context.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
 }

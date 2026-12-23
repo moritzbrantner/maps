@@ -199,7 +199,9 @@ describe("Canvas Tileset basemap painting", () => {
     const placement = { localNorth: 100, localSize: 200, localWest: -100 };
     const drawPitched = (tile: ShortbreadTilePixels, renderCamera = camera()) => {
       const pieces: { color: string; path: RecordedPath }[] = [];
+      const strokes: { path: RecordedPath; transform: number[]; width: number }[] = [];
       let path = new RecordedPath();
+      let transform = [1, 0, 0, 1, 0, 0];
       const context = {
         beginPath: () => (path = new RecordedPath()),
         clip() {},
@@ -208,10 +210,13 @@ describe("Canvas Tileset basemap painting", () => {
         fillRect() {},
         fillStyle: "",
         lineTo: (x: number, y: number) => path.lineTo(x, y),
+        lineWidth: 0,
         moveTo: (x: number, y: number) => path.moveTo(x, y),
         rect() {},
         restore() {},
         save() {},
+        setTransform: (...values: number[]) => (transform = values),
+        stroke: () => strokes.push({ path, transform, width: context.lineWidth }),
       };
       const drawn = drawPitchedShortbreadTile(
         context as never,
@@ -221,28 +226,45 @@ describe("Canvas Tileset basemap painting", () => {
         viewport,
         1,
       );
-      return { drawn, pieces };
+      return { drawn, pieces, strokes };
     };
 
     test("lays line widths out on the ground, so a far line is thinner", () => {
       const heights = [100, 400].map((y) => {
-        const { drawn, pieces } = drawPitched({ lines: [street(y)], polygons: [] });
+        const { drawn, strokes } = drawPitched({ lines: [street(y)], polygons: [] });
         expect(drawn).toBe(true);
-        const [strip] = pieces[0]!.path.subpaths;
-        const ys = strip!.points.map(([, value]) => value);
-        return Math.max(...ys) - Math.min(...ys);
+        // A stroke along x is as high as its transform makes a unit of y.
+        return strokes[0]!.width * strokes[0]!.transform[3]!;
       });
       expect(heights[0]).toBeGreaterThan(0);
       expect(heights[0]).toBeLessThan(heights[1]! * 0.7);
     });
 
-    test("winds strips, caps and joins one way", () => {
-      const bend = { coordinates: ring([10, 10], [300, 10], [300, 300]), kind: "street" as const };
-      const { pieces } = drawPitched({ lines: [bend], polygons: [] });
-      const { subpaths } = pieces[0]!.path;
-      // Two strips, two caps and the join.
-      expect(subpaths).toHaveLength(5);
-      expect(new Set(subpaths.map((subpath) => Math.sign(signedArea(subpath)))).size).toBe(1);
+    test("strokes through the exactly projected points, whatever the cell", () => {
+      const { strokes } = drawPitched({ lines: [street(100)], polygons: [] });
+      expect(strokes).toHaveLength(4);
+      const onScreen = strokes.flatMap(({ path, transform: [a, b, c, d] }) =>
+        path.subpaths.flatMap(({ points }) =>
+          points.map(([x, y]) => [a! * x + c! * y, b! * x + d! * y] as const),
+        ),
+      );
+      // Local y is 100 - 100 * 200 / 512 there, and w is 1 + y / 200.
+      const local = 100 - (100 * 200) / 512;
+      const w = 1 + local / 200;
+      for (const [, y] of onScreen) expect(y).toBeCloseTo(200 - local / w, 6);
+      expect(Math.min(...onScreen.map(([x]) => x))).toBeCloseTo(200 - 100 / w, 6);
+      expect(Math.max(...onScreen.map(([x]) => x))).toBeCloseTo(200 + 100 / w, 6);
+    });
+
+    test("carries land over the tile edge that cuts it, but not the background", () => {
+      const land = { kind: "land" as const, rings: [square(0, 0, 512)], sourceKind: null };
+      const { pieces } = drawPitched({ lines: [], polygons: [land] });
+      const width = ({ path }: (typeof pieces)[number]) => {
+        const xs = path.subpaths[0]!.points.map(([x]) => x);
+        return Math.max(...xs) - Math.min(...xs);
+      };
+      expect(pieces).toHaveLength(2);
+      expect(width(pieces[1]!)).toBeGreaterThan(width(pieces[0]!) + 1);
     });
 
     test("cuts geometry behind the camera instead of folding it over", () => {
