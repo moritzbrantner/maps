@@ -42,7 +42,8 @@ pub use layout::{
 pub use order::{SymbolDrawGroup, draw_groups, placement_order, viewport_y_order};
 pub use overzoom::{ZOOM_LEVELS_TO_OVERSCALE, slice_tile_layers, split_max_zoom};
 pub use projection::{
-    LabelAxes, LineGlyphs, LineLabelContext, SymbolAlignment, TileProjection, line_label_glyphs,
+    LabelAxes, LineGlyphs, LineLabelContext, Projected, SymbolAlignment, TileProjection,
+    line_label_glyphs,
 };
 pub use query::{RenderedFeatureHit, RenderedFeatureIndex, query_layer_indices, rendered_feature};
 pub use style::{StyleLayer, StyleLayerKind};

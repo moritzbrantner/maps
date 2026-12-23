@@ -1,3 +1,4 @@
+import { planeStrokeOffset, tracePlaneStroke, type CanvasMapPlane } from "./canvas-map-plane";
 import type {
   MapRenderCircle,
   MapRenderDirectionMarker,
@@ -33,6 +34,8 @@ export type CanvasMapDrawOptions = MapScreenInteractionState & {
   hoveredFeatureId?: string | null;
   /** Style images and camera for `fill-pattern` and `line-pattern`; absent draws neither. */
   patterns?: CanvasMapPatterns;
+  /** The map plane of a pitched camera, which circles and strokes shrink on (#470). */
+  plane?: CanvasMapPlane | null;
   selectedFeatureId?: string | null;
 };
 
@@ -481,6 +484,7 @@ function drawPrimitive<TFeature>(
         primitive as MapRenderCircle<TFeature>,
         selected,
         hovered,
+        options.plane,
       );
       return;
     case "direction-marker":
@@ -494,6 +498,7 @@ function drawPrimitive<TFeature>(
         selected,
         hovered,
         options.patterns,
+        options.plane,
       );
       return;
     case "polygon":
@@ -504,6 +509,7 @@ function drawPrimitive<TFeature>(
         selected,
         hovered,
         options.patterns,
+        options.plane,
       );
   }
 }
@@ -534,17 +540,21 @@ function drawCircle<TFeature>(
   primitive: MapRenderCircle<TFeature>,
   selected: boolean,
   hovered: boolean,
+  plane: CanvasMapPlane | null | undefined,
 ) {
+  // MapLibre's `circle-pitch-scale: map`: a circle faces the viewer and shrinks with distance.
+  const scale = plane?.scale(scene.y) ?? 1;
+  const radius = primitive.radius * scale;
   context.beginPath();
-  context.arc(scene.x, scene.y, primitive.radius, 0, Math.PI * 2);
+  context.arc(scene.x, scene.y, radius, 0, Math.PI * 2);
   context.fillStyle = primitive.fillColor;
   context.globalAlpha = primitive.fillOpacity;
   context.fill();
   // MapLibre circles (#309): the stroke lies outside the radius.
-  const strokeWidth = interactionStrokeWidth(primitive.strokeWidth, selected, hovered);
+  const strokeWidth = interactionStrokeWidth(primitive.strokeWidth, selected, hovered) * scale;
   if (strokeWidth > 0) {
     context.beginPath();
-    context.arc(scene.x, scene.y, primitive.radius + strokeWidth / 2, 0, Math.PI * 2);
+    context.arc(scene.x, scene.y, radius + strokeWidth / 2, 0, Math.PI * 2);
     context.globalAlpha = primitive.strokeOpacity;
     context.lineWidth = strokeWidth;
     context.strokeStyle = primitive.strokeColor;
@@ -562,6 +572,7 @@ function drawLine<TFeature>(
   selected: boolean,
   hovered: boolean,
   patterns: CanvasMapPatterns | undefined,
+  plane: CanvasMapPlane | null | undefined,
 ) {
   if (primitive.linePattern) {
     // A missing image (or sprite) leaves the line out, as MapLibre does until it loads.
@@ -572,6 +583,7 @@ function drawLine<TFeature>(
         primitive.coordinates,
         image,
         patterns,
+        plane,
         interactionStrokeWidth(primitive.strokeWidth, selected, hovered),
         primitive.strokeOpacity,
       );
@@ -608,6 +620,13 @@ function drawLine<TFeature>(
       context.setLineDash(dashes.map((dash) => (dash * screen) / tile));
       context.stroke();
     });
+  } else if (plane) {
+    tracePlaneStroke(context, plane, [scene.points], width, {
+      closed: false,
+      roundCaps: (primitive.lineCap ?? "round") === "round",
+    });
+    context.fillStyle = primitive.strokeColor;
+    context.fill();
   } else {
     traceLine(context, scene.points, false);
     if (dashes.length > 0) context.setLineDash(dashes);
@@ -657,6 +676,7 @@ function drawPolygon<TFeature>(
   selected: boolean,
   hovered: boolean,
   patterns: CanvasMapPatterns | undefined,
+  plane: CanvasMapPlane | null | undefined,
 ) {
   context.beginPath();
   for (const ring of scene.rings) {
@@ -675,10 +695,16 @@ function drawPolygon<TFeature>(
   // Canvas ignores lineWidth = 0 and would reuse the previous shape's width.
   if (strokeWidth > 0) {
     context.globalAlpha = primitive.strokeOpacity;
-    context.lineJoin = "round";
-    context.lineWidth = strokeWidth;
-    context.strokeStyle = primitive.strokeColor;
-    context.stroke();
+    if (plane) {
+      tracePlaneStroke(context, plane, scene.rings, strokeWidth, { closed: true, roundCaps: true });
+      context.fillStyle = primitive.strokeColor;
+      context.fill();
+    } else {
+      context.lineJoin = "round";
+      context.lineWidth = strokeWidth;
+      context.strokeStyle = primitive.strokeColor;
+      context.stroke();
+    }
   }
   context.globalAlpha = 1;
 }
@@ -756,14 +782,14 @@ function polygonFillPattern<TFeature>(
 /**
  * MapLibre's `line-pattern` on Canvas (#350): per segment, the image spans the line's width
  * and repeats along it by the distance at the floored zoom, which restarts in every GeoJSON
- * tile the line crosses (#470). Widths are the screen's also under pitch, and joins between
- * segments are not mitred.
+ * tile the line crosses (#470). Joins between segments are not mitred.
  */
 function drawPatternedLine(
   context: CanvasRenderingContext2D,
   coordinates: readonly (readonly [number, number])[],
   image: CanvasMapPatternImage,
   patterns: CanvasMapPatterns,
+  plane: CanvasMapPlane | null | undefined,
   width: number,
   opacity: number,
 ) {
@@ -794,7 +820,11 @@ function drawPatternedLine(
       const alongScale = (period * tileToScreen) / (image.width + 2);
       const along = { x: (end.x - start.x) / length, y: (end.y - start.y) / length };
       // The image's top row is on the line's right-hand side (MapLibre's `v_normal.y` of -1).
-      const across = { x: -along.y, y: along.x };
+      // One px across the line on the map plane, which leans and shrinks under pitch.
+      const acrossAt = (at: MapScreenPoint) =>
+        plane ? planeStrokeOffset(plane, at, start, end, 1) : { x: -along.y, y: along.x };
+      const across = acrossAt({ x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 });
+      const [startAcross, endAcross] = [acrossAt(start), acrossAt(end)];
       const phase = (distance % period) * tileToScreen;
       pattern.setTransform(
         new DOMMatrix([
@@ -808,10 +838,10 @@ function drawPatternedLine(
       );
       context.beginPath();
       // The strip fades over its outer pixel; a box-filtered edge at the half width matches.
-      context.moveTo(start.x + across.x * edge, start.y + across.y * edge);
-      context.lineTo(end.x + across.x * edge, end.y + across.y * edge);
-      context.lineTo(end.x - across.x * edge, end.y - across.y * edge);
-      context.lineTo(start.x - across.x * edge, start.y - across.y * edge);
+      context.moveTo(start.x + startAcross.x * edge, start.y + startAcross.y * edge);
+      context.lineTo(end.x + endAcross.x * edge, end.y + endAcross.y * edge);
+      context.lineTo(end.x - endAcross.x * edge, end.y - endAcross.y * edge);
+      context.lineTo(start.x - startAcross.x * edge, start.y - startAcross.y * edge);
       context.closePath();
       context.fill();
     }

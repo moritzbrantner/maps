@@ -3,19 +3,21 @@ use super::wgpu_geometry::{
     ApplicationPatterns, GeoJsonTileGrid, GroundPerspective, LinePatternMeshCache,
     POLYGON_COVER_VERTEX_COUNT, PolygonDraw, RasterAlignment, RasterTileKey, SurfaceClip,
     WgpuApplicationFrame, WgpuRasterTilePlacement, append_tile_vertices, camera_uniform_bytes,
-    parse_frame_background, parse_frame_sky, prepare_application_geometry, unpack_tile_draws,
+    parse_frame_background, parse_frame_fog, parse_frame_sky, prepare_application_geometry,
+    unpack_tile_draws,
 };
 use super::wgpu_mipmaps::{MipmapGenerator, mip_level_count};
 
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
 
 use maps_core::{
-    SkyPass, TileId, VECTOR_FILL_PAINT_ORDER, VECTOR_LINE_GROUP_COUNT, build_shortbread_buckets,
-    vector_tile_placements,
+    FogPass, SkyPass, TileId, VECTOR_FILL_PAINT_ORDER, VECTOR_LINE_GROUP_COUNT,
+    build_shortbread_buckets, vector_tile_placements,
 };
 use wasm_bindgen::prelude::*;
 use web_sys::{HtmlCanvasElement, ImageBitmap};
@@ -33,14 +35,15 @@ use crate::retained_polygons::{
 use crate::style_layer_frames::{
     DEFAULT_MAP_MAX_ZOOM, placement_zoom, style_frame_tiles, style_surface,
 };
-use crate::style_symbols::{SourceZooms, StyleFrame, StyleSymbols};
+use crate::style_symbols::{Ground, SourceZooms, StyleDraw, StyleFrame, StyleSymbols};
+use crate::terrain_drape::{drape_view, overlaps};
 use crate::vector_basemap_layout::{
     FILL_VERTEX_SIZE, LINE_VERTEX_SIZE, STYLE_TABLE_SIZE, fill_index_bytes, fill_vertex_bytes,
     line_index_bytes, line_vertex_bytes, style_table_bytes,
 };
 use crate::wgpu_dash_atlas::DashAtlasGpu;
 use crate::wgpu_patterns::{PatternGpu, PatternPipelineTargets};
-use crate::wgpu_relief::{ReliefCamera, ReliefGpu};
+use crate::wgpu_relief::{Drape, RTT_SIZE, ReliefCamera, ReliefDraws, ReliefGpu};
 use crate::wgpu_retained::{
     FrameUniforms, RetainedResource, RetainedSet, retained_bytes, upload_retained_buffer,
     upload_retained_buffer_with_capacity,
@@ -245,6 +248,12 @@ pub struct MapsWgpuBaseMapRenderer {
     sky: SkyGpu,
     /// The band above the horizon of the next frame; see `setFrameSky`.
     frame_sky: Option<SkyPass>,
+    /// The next frame's fog over the ground; see `setFrameFog`.
+    frame_fog: Option<FogPass>,
+    /// Counts the changes of what draped layers draw (#352); terrain targets follow it.
+    drape_content: u64,
+    drape_zoom: Option<f64>,
+    drape_uniforms: FrameUniforms,
     /// The next frame's constant background; see `setFrameBackground`.
     frame_background: Option<[f32; 4]>,
     device_lost: Arc<AtomicBool>,
@@ -1129,7 +1138,13 @@ impl MapsWgpuBaseMapRenderer {
             premultiplied_blend_state(),
             ignored_stencil(),
         );
-        let sky = SkyGpu::new(&device, surface_view_format);
+        let drape_uniforms = FrameUniforms::new(&device, "Maps terrain drape uniforms");
+        let sky = SkyGpu::new(
+            &device,
+            surface_view_format,
+            premultiplied_blend_state(),
+            ignored_stencil(),
+        );
 
         let application_rasters =
             super::wgpu_heat_raster::HeatRasterGpu::new(&device, surface_view_format);
@@ -1143,6 +1158,10 @@ impl MapsWgpuBaseMapRenderer {
             surface_clear_alpha,
             sky,
             frame_sky: None,
+            frame_fog: None,
+            drape_content: 0,
+            drape_zoom: None,
+            drape_uniforms,
             frame_background: None,
             device_lost,
             camera_buffer,
@@ -1218,6 +1237,7 @@ impl MapsWgpuBaseMapRenderer {
         width: u32,
         height: u32,
     ) -> Result<u32, JsValue> {
+        self.drape_content += 1;
         let count = self
             .images
             .add_sprite(json, rgba, width, height)
@@ -1242,6 +1262,15 @@ impl MapsWgpuBaseMapRenderer {
     #[wasm_bindgen(js_name = setFrameSky)]
     pub fn set_frame_sky(&mut self, values: &[f32]) -> Result<(), JsValue> {
         self.frame_sky = parse_frame_sky(values).map_err(JsValue::from_str)?;
+        Ok(())
+    }
+
+    /// The next frame's fog over the ground, from the frame plan: center y and far y in CSS px,
+    /// ground blend, horizon blend, opacity, then premultiplied fog and horizon colors; empty
+    /// for no fog.
+    #[wasm_bindgen(js_name = setFrameFog)]
+    pub fn set_frame_fog(&mut self, values: &[f32]) -> Result<(), JsValue> {
+        self.frame_fog = parse_frame_fog(values).map_err(JsValue::from_str)?;
         Ok(())
     }
 
@@ -1303,6 +1332,15 @@ impl MapsWgpuBaseMapRenderer {
     #[wasm_bindgen(js_name = reliefActive)]
     pub fn relief_active(&self) -> bool {
         self.relief.is_active()
+    }
+
+    /// `[min, max]` meters by which the last frame's terrain falls and rises around the camera
+    /// center, for the tile cover (`setGroundRelief`); empty without terrain.
+    #[wasm_bindgen(js_name = groundRelief)]
+    pub fn ground_relief(&self) -> Vec<f64> {
+        self.relief
+            .ground_relief()
+            .map_or_else(Vec::new, |range| range.to_vec())
     }
 
     /// Adds a decoded `raster-dem` tile: `size × size` straight RGBA bytes.
@@ -1468,6 +1506,7 @@ impl MapsWgpuBaseMapRenderer {
         y: u32,
         bytes: &[u8],
     ) -> Result<u32, JsValue> {
+        self.drape_content += 1;
         if TileId::new(z, x, y).is_none() {
             return Err(JsValue::from_str("invalid vector tile identity"));
         }
@@ -1594,6 +1633,7 @@ impl MapsWgpuBaseMapRenderer {
         dashes: &[f32],
         patterns: Vec<String>,
     ) -> Result<u32, JsValue> {
+        self.drape_content += 1;
         let (polygons, count) = self.lower_retained_polygons(
             ring_counts,
             point_counts,
@@ -1634,6 +1674,7 @@ impl MapsWgpuBaseMapRenderer {
         dashes: &[f32],
         patterns: Vec<String>,
     ) -> Result<u32, JsValue> {
+        self.drape_content += 1;
         if !self.retained_polygons.contains(&group) {
             return Err(JsValue::from_str("unknown retained polygon group"));
         }
@@ -1693,6 +1734,7 @@ impl MapsWgpuBaseMapRenderer {
 
     #[wasm_bindgen(js_name = evictRetainedPolygons)]
     pub fn evict_retained_polygons(&mut self, group: u32) {
+        self.drape_content += 1;
         self.retained_polygons.evict(&group);
     }
 
@@ -1703,6 +1745,7 @@ impl MapsWgpuBaseMapRenderer {
         if self.vector_source == source {
             return;
         }
+        self.drape_content += 1;
         let previous = std::mem::replace(
             &mut self.vector_tiles,
             self.inactive_vector_tiles
@@ -1742,6 +1785,7 @@ impl MapsWgpuBaseMapRenderer {
     /// Retained tiles are laid out again; unsupported properties are rejected.
     #[wasm_bindgen(js_name = setVectorLayers)]
     pub fn set_vector_layers(&mut self, layers: &str) -> Result<(), JsValue> {
+        self.drape_content += 1;
         self.style_symbols
             .set_layers(layers, &mut self.images)
             .map_err(|error| js_error("invalid tileset style layers", error))
@@ -1780,6 +1824,7 @@ impl MapsWgpuBaseMapRenderer {
     /// width in CSS px, 3 reserved) per `maps_core::VectorBasemapStyleClass`.
     #[wasm_bindgen(js_name = setVectorStyle)]
     pub fn set_vector_style(&mut self, table: &[f32]) -> Result<(), JsValue> {
+        self.drape_content += 1;
         let bytes = style_table_bytes(table).map_err(JsValue::from_str)?;
         self.queue
             .write_buffer(&self.vector_style_buffer, 0, &bytes);
@@ -1789,6 +1834,7 @@ impl MapsWgpuBaseMapRenderer {
     /// Deepest vector tile zoom; deeper raster placements draw their ancestor.
     #[wasm_bindgen(js_name = setVectorMaxZoom)]
     pub fn set_vector_max_zoom(&mut self, max_zoom: u8) {
+        self.drape_content += 1;
         self.vector_max_zoom = max_zoom;
     }
 
@@ -1796,6 +1842,7 @@ impl MapsWgpuBaseMapRenderer {
     /// tiles past their maximum zoom before stretching them (#346).
     #[wasm_bindgen(js_name = setMapMaxZoom)]
     pub fn set_map_max_zoom(&mut self, max_zoom: f64) {
+        self.drape_content += 1;
         self.map_max_zoom = if max_zoom.is_finite() {
             max_zoom
         } else {
@@ -2064,7 +2111,9 @@ impl MapsWgpuBaseMapRenderer {
             );
         }
 
-        let vector_draws = self.prepare_vector_draws(placements, view_projection, clip);
+        let vector_frames = self.vector_frames(placements);
+        let vector_draws = self.prepare_vector_draws(&vector_frames, view_projection, clip);
+        self.relief.plan();
         let style_frame = self.prepare_style_layers(placements, view_projection, clip);
         let retained_point_draws = self.prepare_retained_point_draws(
             &application_geometry.draws,
@@ -2072,20 +2121,36 @@ impl MapsWgpuBaseMapRenderer {
             view_projection,
             clip,
         );
-        let retained_polygon_draws = self.prepare_retained_polygon_draws(
-            &application_geometry.draws,
-            placements,
-            view_projection,
-            clip,
-        );
+        let (retained_polygon_frames, retained_polygon_draws) = self
+            .prepare_retained_polygon_draws(
+                &application_geometry.draws,
+                placements,
+                view_projection,
+                clip,
+            );
         self.prepare_patterns(placements);
-        let relief = self.relief.prepare(
-            &self.device,
-            &self.queue,
-            &self.mipmaps,
-            (self.config.width, self.config.height),
-            clip.margin,
+        let relief = self.prepare_relief(
+            placements,
+            clip,
+            &vector_frames,
+            &style_frame,
+            &retained_polygon_frames,
+            &application_geometry.draws,
         );
+        let terrain = relief.has_terrain();
+        // Draped layers are in the terrain targets already.
+        let raised_style_draws: Vec<StyleDraw>;
+        let style_draws: &[StyleDraw] = if terrain {
+            raised_style_draws = style_frame
+                .draws
+                .iter()
+                .copied()
+                .filter(|draw| !draw.is_draped())
+                .collect();
+            &raised_style_draws
+        } else {
+            &style_frame.draws
+        };
 
         let Some(surface_frame) = self.acquire_surface_frame()? else {
             return Ok(0);
@@ -2135,8 +2200,7 @@ impl MapsWgpuBaseMapRenderer {
         } else {
             wgpu::LoadOp::Clear(background)
         };
-        // Terrain replaces the flat raster: its tiles carry the raster and hillshade layers.
-        let terrain = relief.has_terrain();
+        // Terrain replaces the flat ground: its tiles carry the draped layers.
         if terrain {
             let drawn =
                 self.relief
@@ -2144,6 +2208,21 @@ impl MapsWgpuBaseMapRenderer {
             drawn_tiles += drawn as usize;
             draw_calls += drawn;
         }
+        // MapLibre draws the fog once, after the last draped layer. This one is for flat ground;
+        // fog on terrain is #352.
+        let fog = self.frame_fog.filter(|_| !terrain);
+        if let Some(fog) = &fog {
+            self.sky
+                .prepare_fog(&self.queue, fog, clip.margin, clip.pixel_ratio);
+        }
+        let last_draped_application = application_geometry
+            .draws
+            .iter()
+            .rposition(ApplicationDraw::is_draped);
+        let draped_style_draws = style_draws
+            .iter()
+            .rposition(StyleDraw::is_draped)
+            .map_or(0, |index| index + 1);
         let color_attachments = [Some(wgpu::RenderPassColorAttachment {
             view: &view,
             depth_slice: None,
@@ -2202,25 +2281,36 @@ impl MapsWgpuBaseMapRenderer {
             }
             draw_calls += self.relief.draw_hillshade(&mut pass, &relief);
 
-            draw_calls += self.draw_vector_tiles(&mut pass, &vector_draws);
-            draw_calls += self.symbol_gpu.draw(
-                &mut pass,
-                &style_frame.draws,
-                &self.application_circle_pipeline,
-                APPLICATION_CIRCLE_VERTEX_COUNT,
-                &StyleLines {
-                    pipeline: &self.retained_line_pipeline,
-                    pattern_pipeline: &self.patterns.line,
-                    frames: self.style_line_uniforms.bind_group(),
-                    offsets: &style_frame.tile_offsets,
-                    dash_atlas: &self.dash_atlas.bind_group,
-                    fill_pipeline: &self.patterns.style_fill,
-                    outline_pipeline: &self.patterns.style_outline,
-                    image_atlas: &self.patterns.bind_group,
-                },
+            if !terrain {
+                draw_calls += self.draw_vector_tiles(
+                    &mut pass,
+                    &vector_draws,
+                    self.vector_frame_uniforms.bind_group(),
+                );
+            }
+            let style_lines = self.style_lines(
+                self.style_line_uniforms.bind_group(),
+                &style_frame.tile_offsets,
+                &style_frame.tile_offsets,
             );
+            let (draped, raised) = style_draws.split_at(draped_style_draws);
+            for (draws, fog_follows) in
+                [(draped, last_draped_application.is_none()), (raised, false)]
+            {
+                draw_calls += self.symbol_gpu.draw(
+                    &mut pass,
+                    draws,
+                    &self.application_circle_pipeline,
+                    APPLICATION_CIRCLE_VERTEX_COUNT,
+                    &style_lines,
+                );
+                if fog_follows && fog.is_some() {
+                    self.sky.draw_fog(&mut pass);
+                    draw_calls += 1;
+                }
+            }
 
-            for draw in &application_geometry.draws {
+            for (index, draw) in application_geometry.draws.iter().enumerate() {
                 match *draw {
                     ApplicationDraw::Raster { index } => {
                         draw_calls += self.application_rasters.draw(&mut pass, index);
@@ -2253,9 +2343,15 @@ impl MapsWgpuBaseMapRenderer {
                         draw_calls +=
                             self.draw_retained_points(&mut pass, group, &retained_point_draws);
                     }
+                    // In the terrain targets already.
+                    ApplicationDraw::RetainedPolygons { .. } if terrain => {}
                     ApplicationDraw::RetainedPolygons { group } => {
-                        draw_calls +=
-                            self.draw_retained_polygons(&mut pass, group, &retained_polygon_draws);
+                        draw_calls += self.draw_retained_polygons(
+                            &mut pass,
+                            group,
+                            &retained_polygon_draws,
+                            self.retained_polygon_uniforms.bind_group(),
+                        );
                     }
                     ApplicationDraw::LinePattern {
                         first_vertex,
@@ -2283,6 +2379,10 @@ impl MapsWgpuBaseMapRenderer {
                             self.draw_polygon(&mut pass, polygon, application_pattern_offset);
                     }
                 }
+                if last_draped_application == Some(index) && fog.is_some() {
+                    self.sky.draw_fog(&mut pass);
+                    draw_calls += 1;
+                }
             }
         }
 
@@ -2302,14 +2402,195 @@ impl MapsWgpuBaseMapRenderer {
         };
         Ok(drawn_tiles)
     }
-    /// Resolves retained vector tiles for this frame's raster placements and writes
-    /// one per-tile camera uniform each. Returns (tile key, uniform offset) pairs.
-    fn prepare_vector_draws(
+    fn style_lines<'a>(
+        &'a self,
+        frames: &'a wgpu::BindGroup,
+        offsets: &'a [Option<u32>],
+        fill_offsets: &'a [Option<u32>],
+    ) -> StyleLines<'a> {
+        StyleLines {
+            pipeline: &self.retained_line_pipeline,
+            pattern_pipeline: &self.patterns.line,
+            frames,
+            offsets,
+            fill_offsets,
+            dash_atlas: &self.dash_atlas.bind_group,
+            fill_pipeline: &self.patterns.style_fill,
+            outline_pipeline: &self.patterns.style_outline,
+            image_atlas: &self.patterns.bind_group,
+        }
+    }
+
+    /// Plans the frame's relief and draws the terrain tile targets that changed: raster and
+    /// hillshade, then the layers MapLibre drapes, in the order of the flat map (#352).
+    fn prepare_relief(
         &mut self,
         placements: &[WgpuRasterTilePlacement],
-        view_projection: [f32; 16],
         clip: SurfaceClip,
-    ) -> Vec<(RasterTileKey, u32)> {
+        vector_frames: &[(RasterTileKey, LocalFrame)],
+        style_frame: &StyleFrame,
+        retained_frames: &[RetainedFrame],
+        application_draws: &[ApplicationDraw],
+    ) -> ReliefDraws {
+        let groups: Vec<u32> = application_draws
+            .iter()
+            .filter_map(|draw| match *draw {
+                ApplicationDraw::RetainedPolygons { group } => Some(group),
+                _ => None,
+            })
+            .collect();
+        let mut content = DefaultHasher::new();
+        self.drape_content.hash(&mut content);
+        // Geometry is uploaded again for another tile zoom or image atlas.
+        self.retained_polygon_counters
+            .upload_bytes
+            .hash(&mut content);
+        groups.hash(&mut content);
+        retained_frames.len().hash(&mut content);
+        // Cross-fading patterns change every frame.
+        self.cross_fading
+            .then(|| self.frame_time.to_bits())
+            .hash(&mut content);
+        let tiles: Vec<LocalFrame> = vector_frames
+            .iter()
+            .map(|(_, frame)| *frame)
+            .chain(style_frame.tile_frames.iter().copied())
+            .collect();
+        let zoom = placement_zoom(placements);
+        let moving = clip.viewport.is_some() || zoom != self.drape_zoom;
+        self.drape_zoom = zoom;
+        let relief = self.relief.prepare(
+            &self.device,
+            &self.queue,
+            (self.config.width, self.config.height),
+            clip.margin,
+            &Drape {
+                revision: content.finish(),
+                tiles: &tiles,
+                shapes: !retained_frames.is_empty(),
+                moving,
+            },
+        );
+        if relief.targets.is_empty() {
+            return relief;
+        }
+
+        /// A uniform of one target: the layer kind and the index of its tile frame.
+        #[derive(Clone, Copy)]
+        enum Slot {
+            Vector(usize),
+            Line(usize),
+            Fill(usize),
+            Retained(usize),
+        }
+        let ratio = clip.pixel_ratio as f32;
+        let slots = relief
+            .targets
+            .iter()
+            .enumerate()
+            .flat_map(|(target_index, target)| {
+                let square = target.frame;
+                let view = drape_view(square);
+                // MapLibre fades line edges over a CSS px of the map plane on terrain, which is
+                // what a surface as large as the tile gives the line shaders.
+                let plane = (square.size * clip.pixel_ratio) as f32;
+                let target_size = RTT_SIZE as f32;
+                let slot = move |slot: Slot, frame: LocalFrame| {
+                    let edge = if matches!(slot, Slot::Fill(_)) {
+                        target_size
+                    } else {
+                        plane
+                    };
+                    let surface = [edge, edge, ratio, frame.size as f32];
+                    ((target_index, slot), frame, view, surface)
+                };
+                let vector = vector_frames
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (_, frame))| (Slot::Vector(index), *frame));
+                let style =
+                    style_frame
+                        .tile_frames
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(index, frame)| {
+                            [(Slot::Line(index), *frame), (Slot::Fill(index), *frame)]
+                        });
+                let retained = retained_frames
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (_, frame))| (Slot::Retained(index), *frame));
+                vector
+                    .chain(style)
+                    .filter(move |(_, frame)| overlaps(square, *frame))
+                    // A retained group is not tiled: its shapes may lie anywhere.
+                    .chain(retained)
+                    .map(move |(kind, frame)| slot(kind, frame))
+            });
+        let written = self
+            .drape_uniforms
+            .write_viewed(&self.device, &self.queue, slots);
+        #[derive(Clone, Default)]
+        struct TargetOffsets {
+            vector: Vec<(RasterTileKey, u32)>,
+            lines: Vec<Option<u32>>,
+            fills: Vec<Option<u32>>,
+            retained: Vec<(u32, u32)>,
+        }
+        let mut offsets = vec![
+            TargetOffsets {
+                lines: vec![None; style_frame.tile_frames.len()],
+                fills: vec![None; style_frame.tile_frames.len()],
+                ..Default::default()
+            };
+            relief.targets.len()
+        ];
+        for ((target, slot), offset) in written {
+            let target = &mut offsets[target];
+            match slot {
+                Slot::Vector(index) => target.vector.push((vector_frames[index].0, offset)),
+                Slot::Line(index) => target.lines[index] = Some(offset),
+                Slot::Fill(index) => target.fills[index] = Some(offset),
+                Slot::Retained(index) => target.retained.push((retained_frames[index].0, offset)),
+            }
+        }
+        let draped: Vec<StyleDraw> = style_frame
+            .draws
+            .iter()
+            .copied()
+            .filter(StyleDraw::is_draped)
+            .collect();
+        let frames = self.drape_uniforms.bind_group();
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        for (target, offsets) in relief.targets.iter().zip(&offsets) {
+            let Some(mut pass) = self.relief.begin_target(&mut encoder, target) else {
+                continue;
+            };
+            self.draw_vector_tiles(&mut pass, &offsets.vector, frames);
+            self.symbol_gpu.draw(
+                &mut pass,
+                &draped,
+                &self.application_circle_pipeline,
+                APPLICATION_CIRCLE_VERTEX_COUNT,
+                &self.style_lines(frames, &offsets.lines, &offsets.fills),
+            );
+            for group in &groups {
+                self.draw_retained_polygons(&mut pass, *group, &offsets.retained, frames);
+            }
+        }
+        self.queue.submit([encoder.finish()]);
+        self.relief
+            .finish_targets(&self.device, &self.queue, &relief.targets);
+        relief
+    }
+
+    /// The retained vector tiles that cover this frame's raster placements.
+    fn vector_frames(
+        &self,
+        placements: &[WgpuRasterTilePlacement],
+    ) -> Vec<(RasterTileKey, LocalFrame)> {
         if self.vector_tiles.is_empty() {
             return Vec::new();
         }
@@ -2322,6 +2603,25 @@ impl MapsWgpuBaseMapRenderer {
                 placement.local_size,
             ))
         });
+        vector_tile_placements(raster, self.vector_max_zoom)
+            .into_iter()
+            .filter_map(|placement| {
+                let key = (placement.tile.z, placement.tile.x, placement.tile.y);
+                self.vector_tiles
+                    .contains(&key)
+                    .then(|| (key, LocalFrame::from(&placement)))
+            })
+            .collect()
+    }
+
+    /// Writes one camera uniform per tile of [`Self::vector_frames`]. Returns (tile key,
+    /// uniform offset) pairs.
+    fn prepare_vector_draws(
+        &mut self,
+        frames: &[(RasterTileKey, LocalFrame)],
+        view_projection: [f32; 16],
+        clip: SurfaceClip,
+    ) -> Vec<(RasterTileKey, u32)> {
         // Lines extrude on the map plane by CSS px: each tile carries its size in CSS px.
         let surface = |frame: LocalFrame| {
             [
@@ -2331,19 +2631,10 @@ impl MapsWgpuBaseMapRenderer {
                 frame.size as f32,
             ]
         };
-        let frames = vector_tile_placements(raster, self.vector_max_zoom)
-            .into_iter()
-            .filter_map(|placement| {
-                let key = (placement.tile.z, placement.tile.x, placement.tile.y);
-                self.vector_tiles
-                    .contains(&key)
-                    .then(|| (key, LocalFrame::from(&placement)))
-            })
-            .collect::<Vec<_>>();
         self.vector_frame_uniforms.write(
             &self.device,
             &self.queue,
-            frames,
+            frames.iter().copied(),
             view_projection,
             surface,
         )
@@ -2377,6 +2668,7 @@ impl MapsWgpuBaseMapRenderer {
         // The Canvas2D fallback prepares its frames the same way (`style_layer_frames`).
         let tiles = style_frame_tiles(placements, self.vector_max_zoom);
         let surface = style_surface(self.config.width, self.config.height, clip);
+        let ground = self.relief.ground();
         let mut frame = self.style_symbols.frame(
             &self.vector_source,
             &tiles,
@@ -2385,6 +2677,7 @@ impl MapsWgpuBaseMapRenderer {
             surface,
             &mut self.line_atlas,
             &mut self.images,
+            ground.as_ref().map(|height| height as Ground<'_>),
         );
         self.dash_atlas.upload(&self.queue, &self.line_atlas);
         if !frame.tile_frames.is_empty() {
@@ -2411,6 +2704,7 @@ impl MapsWgpuBaseMapRenderer {
         }
         self.placed_labels = frame.placed_labels;
         if let Some(errors) = frame.relayout.take() {
+            self.drape_content += 1;
             self.style_relayout.get_or_insert_default().extend(errors);
         }
         let atlas = self.style_symbols.atlas();
@@ -2470,7 +2764,7 @@ impl MapsWgpuBaseMapRenderer {
         placements: &[WgpuRasterTilePlacement],
         view_projection: [f32; 16],
         clip: SurfaceClip,
-    ) -> Vec<(u32, u32)> {
+    ) -> (Vec<RetainedFrame>, Vec<(u32, u32)>) {
         let groups: Vec<u32> = draws
             .iter()
             .filter_map(|draw| match *draw {
@@ -2479,10 +2773,10 @@ impl MapsWgpuBaseMapRenderer {
             })
             .collect();
         if groups.is_empty() {
-            return Vec::new();
+            return Default::default();
         }
         let Some(view) = self.retained_view(placements, view_projection, clip) else {
-            return Vec::new();
+            return Default::default();
         };
         let atlas = self.images.atlas();
         let mut frames = Vec::new();
@@ -2514,13 +2808,14 @@ impl MapsWgpuBaseMapRenderer {
                 frame.size as f32,
             ]
         };
-        self.retained_polygon_uniforms.write(
+        let draws = self.retained_polygon_uniforms.write(
             &self.device,
             &self.queue,
-            frames,
+            frames.iter().copied(),
             view_projection,
             surface,
-        )
+        );
+        (frames, draws)
     }
 
     /// Draws one retained polygon group once per visible world copy, polygon by polygon in
@@ -2530,6 +2825,7 @@ impl MapsWgpuBaseMapRenderer {
         pass: &mut wgpu::RenderPass<'_>,
         group_key: u32,
         draws: &[(u32, u32)],
+        frames: &wgpu::BindGroup,
     ) -> u32 {
         let Some(group) = self.retained_polygons.get(&group_key) else {
             return 0;
@@ -2537,7 +2833,7 @@ impl MapsWgpuBaseMapRenderer {
         let pipelines = &self.retained_polygon_pipelines;
         let mut calls = 0;
         for (_, offset) in draws.iter().filter(|(key, _)| *key == group_key) {
-            pass.set_bind_group(0, self.retained_polygon_uniforms.bind_group(), &[*offset]);
+            pass.set_bind_group(0, frames, &[*offset]);
             pass.set_bind_group(1, &self.dash_atlas.bind_group, &[]);
             for draw in group.state.draws() {
                 if let (true, Some(fill)) = (draw.fan_count > 0, &group.fill) {
@@ -2767,6 +3063,7 @@ impl MapsWgpuBaseMapRenderer {
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         draws: &[(RasterTileKey, u32)],
+        frames: &wgpu::BindGroup,
     ) -> u32 {
         if draws.is_empty() {
             return 0;
@@ -2787,7 +3084,7 @@ impl MapsWgpuBaseMapRenderer {
                 if range.is_empty() {
                     continue;
                 }
-                pass.set_bind_group(0, self.vector_frame_uniforms.bind_group(), &[*offset]);
+                pass.set_bind_group(0, frames, &[*offset]);
                 pass.set_vertex_buffer(0, vertices.slice(..));
                 pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(range, 0, 0..1);
@@ -2808,7 +3105,7 @@ impl MapsWgpuBaseMapRenderer {
                 if range.is_empty() {
                     continue;
                 }
-                pass.set_bind_group(0, self.vector_frame_uniforms.bind_group(), &[*offset]);
+                pass.set_bind_group(0, frames, &[*offset]);
                 pass.set_vertex_buffer(0, vertices.slice(..));
                 pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(range, 0, 0..1);
@@ -2899,7 +3196,10 @@ fn create_application_circle_instance_buffer(device: &wgpu::Device, size: u64) -
 /// bit cleared, so every polygon starts from a zero stencil.
 const POLYGON_FILL_STENCIL_BIT: u32 = 1;
 const POLYGON_STROKE_STENCIL_BIT: u32 = 2;
-const STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Stencil8;
+/// A retained group and its frame of one world copy.
+type RetainedFrame = (u32, LocalFrame);
+
+pub(super) const STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Stencil8;
 
 struct PolygonPipelines {
     fill_stencil: wgpu::RenderPipeline,

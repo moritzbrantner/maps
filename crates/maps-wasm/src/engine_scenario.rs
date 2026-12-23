@@ -1,6 +1,6 @@
 use maps_core::{
     BoundedFlatRasterRuntime as CoreBoundedFlatRasterRuntime, EngineImplementationIdentity,
-    FlatRasterRuntime as CoreFlatRasterRuntime, FlatRasterRuntimeLimits,
+    FlatRasterRuntime as CoreFlatRasterRuntime, FlatRasterRuntimeLimits, GroundRelief,
     MapBounds as CoreMapBounds, MapCamera, RasterFramePlan, RasterSourceSpec, ScreenCoordinate,
     TileId, ViewportSize, execute_engine_scenario, geographic_line_pieces,
 };
@@ -68,12 +68,14 @@ struct WasmFlatRasterRuntimeLimits {
 ///   (0/1); placement, request, cancellation and eviction counts; surface margin;
 ///   overscan (0/1); raster alignment x, y (local CSS px); sky band present (0/1),
 ///   horizon y and blend height (CSS px), premultiplied sky and horizon RGBA;
-///   constant background present (0/1), premultiplied background RGBA;
+///   constant background present (0/1), premultiplied background RGBA; fog present (0/1),
+///   its center y and far y (CSS px), ground blend, horizon blend, opacity, premultiplied fog
+///   and horizon RGBA;
 /// - placements, [`PACKED_PLACEMENT_STRIDE`] values each: z, x, y, world copy,
 ///   local west, local north, local size, screen x, screen y, screen width,
 ///   screen height, visible (0/1);
 /// - requests, cancellations and evictions, [`PACKED_TILE_STRIDE`] values each: z, x, y.
-pub const PACKED_FRAME_HEADER_LENGTH: usize = 53;
+pub const PACKED_FRAME_HEADER_LENGTH: usize = 67;
 pub const PACKED_PLACEMENT_STRIDE: usize = 12;
 pub const PACKED_TILE_STRIDE: usize = 3;
 
@@ -133,6 +135,26 @@ fn pack_frame_plan(camera: MapCamera, plan: &RasterFramePlan) -> Vec<f64> {
                 .map_or(0.0, |color| f64::from(color[channel])),
         );
     }
+    packed.push(f64::from(u8::from(plan.fog.is_some())));
+    packed.extend(plan.fog.map_or([0.0; 13], |fog| {
+        let [r, g, b, a] = fog.fog_color.map(f64::from);
+        let [horizon_r, horizon_g, horizon_b, horizon_a] = fog.horizon_color.map(f64::from);
+        [
+            fog.center_y,
+            fog.far_y,
+            fog.ground_blend,
+            fog.horizon_blend,
+            fog.opacity,
+            r,
+            g,
+            b,
+            a,
+            horizon_r,
+            horizon_g,
+            horizon_b,
+            horizon_a,
+        ]
+    }));
     for placement in &plan.placements {
         packed.extend_from_slice(&[
             f64::from(placement.tile.z),
@@ -512,6 +534,16 @@ impl MapsFlatRasterRuntime {
             .map_err(|error| JsValue::from_str(&error))
     }
 
+    /// How far 3D terrain falls and rises around the camera center, as `[min, max]` in meters;
+    /// empty for flat ground.
+    #[wasm_bindgen(js_name = setGroundRelief)]
+    pub fn set_ground_relief(&mut self, range: &[f64]) {
+        self.inner.set_ground_relief(match *range {
+            [min, max] => Some(GroundRelief { min, max }),
+            _ => None,
+        });
+    }
+
     /// The constant `background-color` as JSON; an empty string is the surface default.
     #[wasm_bindgen(js_name = setBackgroundStyle)]
     pub fn set_background_style(&mut self, style: &str) -> Result<(), JsValue> {
@@ -593,6 +625,8 @@ mod tests {
         assert_eq!(&packed[48..53], &[0.0; 5]);
         // A camera below the horizon pitch packs no sky band.
         assert_eq!(packed[37], 0.0);
+        // Nor fog.
+        assert_eq!(&packed[53..67], &[0.0; 14]);
         let tiles_start = PACKED_FRAME_HEADER_LENGTH + counts[0] * PACKED_PLACEMENT_STRIDE;
         assert_eq!(
             packed.len(),

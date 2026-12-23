@@ -21,15 +21,43 @@
   `queryRenderedFeatures` and style feature picking work on Canvas too. A Canvas fallback
   that cannot load its style layers reports it through `onError`. The oracle gains a
   Canvas2D lane (`bun run oracle -- --canvas`) over every scenario; its remaining Canvas
-  gaps (rotated/pitched cameras, relief) are recorded per
+  gaps (pitched vector basemaps, relief) are recorded per
   scenario and owned by #470.
 - The Canvas2D fallback draws the Tileset basemap at its styled line widths (#470). It painted
   every tile into a bitmap with lines twice as wide and then stretched it between zooms.
-  Without pitch it now draws the tile's geometry into the frame, so lines keep their CSS px
-  width and stay sharp; pitched and fading tiles still use the bitmap, at the right width.
+  It now draws the tile's geometry into the frame, so lines keep their CSS px width and stay
+  sharp; fading tiles still use the bitmap, at the right width.
+  While the camera zooms or turns over dense tiles the bitmaps stand in, and the exact lines
+  return when it rests. Under pitch the geometry is projected too, where a bitmap of each tile
+  was warped into place: lines stay sharp and narrow with distance.
   GeoJSON `linePattern` lines repeat at MapLibre's period on Canvas (the repeat was up to 11%
   short), and patterns and dashes restart in every GeoJSON tile, as they already did on
-  WebGPU. At rest, raster tiles sit on the pixel grid as MapLibre places them.
+  WebGPU. At rest, raster tiles sit on the pixel grid as MapLibre places them. Pitched and
+  turned raster maps no longer show a wireframe of tile and triangle edges, and pitched tiles
+  reach the far edge and stop at the horizon. Under pitch, circles, strokes and line patterns
+  shrink with distance.
+- The Canvas2D fallback draws `hillshade` layers (#470), with every `hillshade-method` and
+  light the WebGPU backend draws. Rust plans the `raster-dem` tiles as for WebGPU and shades
+  them on the CPU, a few per frame; while the map turns, light anchored to the viewport stays
+  as it was until the camera rests. A style's 3D `terrain` stays flat on Canvas.
+- Map layers lie on 3D terrain on `flatRuntime="maps"` with WebGPU (#352). The Tileset basemap,
+  `tilesetLayers` fills and lines (dashes and patterns included) and GeoJSON polygons and lines
+  are draped over the ground as in MapLibre; they used to lie on a flat plane. While the camera
+  zooms, draped lines keep their width until it rests. Terrain also picks its tiles as MapLibre
+  does, at several zooms and with raised ground in view. Circles, icons and labels of
+  `tilesetLayers` stand on the ground, are placed there and are picked where they are drawn.
+  Application points, projected and Canvas layers stay on the flat plane, and terrain does not
+  hide symbols behind it yet.
+- A loaded vector tile replaces its parent (#352). After zooming in across a tile zoom the
+  parent stayed underneath, so edges came out heavier and dashes overlapped.
+- `flatRuntime="maps"` follows MapLibre 6.23 (#533), which the package now uses. A style's
+  `sky` also draws fog over the ground: `fog-color`, `fog-ground-blend` and
+  `horizon-fog-blend` are read as MapLibre does, fading in between 60° and 70° of pitch. A
+  style with a `sky` but no fog properties gets MapLibre's default white fog;
+  `"fog-ground-blend": 1` turns it off. On WebGPU the fog lies over the basemap, fill and line
+  layers and under circles and symbols; on Canvas it covers the basemap only. Terrain has no
+  fog yet (#352). Icon halos draw in one pass with their icons, so an overlapping icon covers
+  its neighbour's halo.
 - `flyTo` animates on `flatRuntime="maps"` (#433). The first-party runtime no longer jumps:
   it follows MapLibre's `flyTo` path (van Wijk & Nuij zoom-out/zoom-back curve, default
   curve 1.42 and speed 1.2, default ease; shortest path across the antimeridian and for the

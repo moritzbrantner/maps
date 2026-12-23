@@ -505,9 +505,9 @@ pub struct SymbolDrawState {
     pub text_halo: bool,
     pub icon_halo: bool,
     /// `isGlyphOverlap`: negative letter spacing, or a halo width over 1 (any data-driven
-    /// one): halos then draw in their own pass before the fills, per tile.
+    /// one): halos then draw in their own pass before the fills, per tile. Text only: an icon's
+    /// halo and fill always share one pass since MapLibre 6.23.
     pub text_halo_pass: bool,
-    pub icon_halo_pass: bool,
     /// `icon-size` is the constant 1: plain icons may then sample `NEAREST`.
     pub icon_size_one: bool,
 }
@@ -532,10 +532,8 @@ impl SymbolDrawState {
         let has_halo = |key: &str| -> Result<bool, String> {
             Ok(constant(true, key, 0.0)?.is_none_or(|width| width != 0.0))
         };
-        let halo_pass = |key: &str| -> Result<bool, String> {
-            Ok(letter_spacing * ONE_EM < 0.0
-                || constant(true, key, 0.0)?.unwrap_or(f64::INFINITY) > 1.0)
-        };
+        let text_halo_pass = letter_spacing * ONE_EM < 0.0
+            || constant(true, "text-halo-width", 0.0)?.unwrap_or(f64::INFINITY) > 1.0;
         Ok(Self {
             text: ZoomedPaint::new(layer, "text", zoom, tile_zoom)?,
             icon: ZoomedPaint::new(layer, "icon", zoom, tile_zoom)?,
@@ -543,8 +541,7 @@ impl SymbolDrawState {
             icon_hidden: constant(true, "icon-opacity", 1.0)? == Some(0.0),
             text_halo: has_halo("text-halo-width")?,
             icon_halo: has_halo("icon-halo-width")?,
-            text_halo_pass: halo_pass("text-halo-width")?,
-            icon_halo_pass: halo_pass("icon-halo-width")?,
+            text_halo_pass,
             icon_size_one: constant(false, "icon-size", 1.0)? == Some(1.0),
         })
     }

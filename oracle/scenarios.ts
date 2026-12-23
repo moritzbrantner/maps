@@ -667,16 +667,34 @@ export const scenarios: Scenario[] = [
     size: MAP_SIZE,
     steps: [],
   },
+  {
+    basemap: "vector",
+    camera: { bearing: 20, center: [8.4, 46.75], pitch: 55, zoom: 8.4 },
+    capability:
+      "layers draped on 3D terrain: vector basemap, tileset lines with dashes, patterned tileset fills and GeoJSON polygons",
+    knownGaps: [FRAME_TIME_GAP],
+    name: "terrain-drape",
+    origin: "Draped layers on terrain (#352), after raster and hillshade on terrain (#324)",
+    size: MAP_SIZE,
+    steps: [],
+  },
+  {
+    basemap: "vector",
+    camera: { bearing: 20, center: [8.4, 46.75], pitch: 55, zoom: 8.4 },
+    capability:
+      "tileset circles, place labels and labels along lines standing on 3D terrain, collisions included",
+    knownGaps: [FRAME_TIME_GAP],
+    name: "terrain-symbols",
+    origin: "Symbols and circles lifted onto terrain (#352)",
+    size: MAP_SIZE,
+    steps: [],
+  },
 ];
 
 // The Canvas2D lane (#346) records each scenario's Canvas gaps here, owned by #470. Tileset
 // style layers draw from the same Rust frame as on WebGPU; these gaps are other Canvas
 // fallback subsystems.
 const canvasGap = (gate: Gate, reason: string): KnownGap => ({ gate, issue: 470, reason });
-const CANVAS_PITCHED_BASEMAP = canvasGap(
-  "image",
-  "Canvas warps a painted bitmap of each tileset basemap tile under a pitched camera",
-);
 /**
  * Rasterization only (measured, rounded up by about 15%): Canvas covers a pixel by area, MapLibre
  * ramps an edge over one pixel, which shows along thin lines and circle outlines. Between zooms
@@ -687,35 +705,46 @@ const canvasAntialiasing = (flipMeanMax: number, flipP99Max: number): CanvasLane
   flipMeanMax,
   flipP99Max,
 });
-const CANVAS_PROJECTIVE = canvasGap(
+const CANVAS_TERRAIN = canvasGap(
   "image",
-  "Canvas shows seams between turned raster tiles and warps pitched ones in flat triangles",
+  "Canvas keeps the ground flat: hillshade is drawn, terrain does not lift it",
 );
-const CANVAS_RELIEF = canvasGap("image", "Canvas draws no hillshade or terrain relief");
 const canvasLanes: Record<string, CanvasLane> = {
   "atlas-flows": canvasAntialiasing(0.037, 0.2),
-  bearing: { knownGaps: [CANVAS_PROJECTIVE] },
+  bearing: canvasAntialiasing(0.041, 0.22),
   "church-site-discovery": canvasAntialiasing(0.046, 0.21),
   clusters: canvasAntialiasing(0.034, 0.21),
   "fill-pattern": canvasAntialiasing(0.013, 0.1),
-  hillshade: { knownGaps: [CANVAS_RELIEF] },
-  "hillshade-terrain": { knownGaps: [CANVAS_RELIEF] },
+  // The hatching is in phase; distant rows alias differently.
+  "fill-pattern-pitch": canvasAntialiasing(0.032, 0.35),
+  // Shaded pixels are resampled in 8 bits: nearly all are within one step.
+  hillshade: canvasAntialiasing(0.021, 0.05),
+  "hillshade-terrain": { knownGaps: [CANVAS_TERRAIN] },
+  "terrain-drape": { knownGaps: [CANVAS_TERRAIN] },
+  "terrain-symbols": { knownGaps: [CANVAS_TERRAIN] },
   labels: canvasAntialiasing(0.033, 0.16),
   "line-dash-caps-joins": canvasAntialiasing(0.012, 0.15),
   // The patterns are in phase; their texels are resampled along the line by Canvas's filter.
   "line-pattern": canvasAntialiasing(0.023, 0.27),
+  // Patterned GeoJSON lines also come out up to a pixel heavier under pitch.
+  "line-pattern-pitch": canvasAntialiasing(0.036, 0.41),
   "line-styles": canvasAntialiasing(0.01, 0.12),
-  pitch: { knownGaps: [CANVAS_PROJECTIVE] },
-  "steep-pitch": { knownGaps: [CANVAS_PROJECTIVE] },
-  "steep-pitch-horizon": { knownGaps: [CANVAS_PROJECTIVE] },
-  "steep-pitch-horizon-85": { knownGaps: [CANVAS_PROJECTIVE] },
-  "steep-pitch-sky": { knownGaps: [CANVAS_PROJECTIVE] },
+  pitch: canvasAntialiasing(0.043, 0.27),
+  // Distant rows are filtered without the anisotropic mipmaps MapLibre and WebGPU sample.
+  "steep-pitch": canvasAntialiasing(0.03, 0.22),
+  "steep-pitch-horizon": canvasAntialiasing(0.033, 0.25),
+  "steep-pitch-horizon-85": canvasAntialiasing(0.026, 0.23),
+  "steep-pitch-sky": canvasAntialiasing(0.036, 0.24),
   "symbol-alignment": canvasAntialiasing(0.007, 0.08),
+  "symbol-alignment-pitch": canvasAntialiasing(0.017, 0.19),
   "symbol-icon-lines": canvasAntialiasing(0.006, 0.08),
+  "symbol-icon-lines-pitch": canvasAntialiasing(0.012, 0.15),
   "symbol-icons": canvasAntialiasing(0.01, 0.12),
   "symbol-lines": canvasAntialiasing(0.007, 0.08),
+  "symbol-lines-pitch": canvasAntialiasing(0.014, 0.17),
   "symbol-sort-key": canvasAntialiasing(0.012, 0.08),
   "symbol-variable-anchors": canvasAntialiasing(0.01, 0.12),
+  "symbol-variable-anchors-pitch": canvasAntialiasing(0.014, 0.17),
   "symbol-z-order": canvasAntialiasing(0.011, 0.07),
   "symbol-zoom": canvasAntialiasing(0.01, 0.12),
   "symbol-zoom-anchors": canvasAntialiasing(0.007, 0.08),
@@ -725,10 +754,7 @@ const canvasLanes: Record<string, CanvasLane> = {
   "zoom-crossfade": canvasAntialiasing(0.027, 0.05),
 };
 for (const scenario of scenarios) {
-  const pitchedBasemap = scenario.basemap === "vector" && Boolean(scenario.camera.pitch);
-  const lane =
-    canvasLanes[scenario.name] ??
-    (pitchedBasemap ? { knownGaps: [CANVAS_PITCHED_BASEMAP] } : null);
+  const lane = canvasLanes[scenario.name];
   if (lane && !scenario.canvas) scenario.canvas = lane;
 }
 

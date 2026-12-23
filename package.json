@@ -146,7 +146,7 @@
     "@turf/centroid": "^7.3.5",
     "@turf/helpers": "^7.3.5",
     "d3-delaunay": "^6.0.4",
-    "maplibre-gl": "6.21.0",
+    "maplibre-gl": "6.23.0",
     "pmtiles": "4.5.0",
     "polygon-clipping": "^0.15.7"
   },
@@ -181,7 +181,7 @@
     "tailwindcss": "4.3.5",
     "tsup": "9.0.0",
     "typescript": "6.0.3",
-    "vite": "8.4.1",
+    "vite": "8.4.4",
     "vitest": "5.1.2",
     "vt-pbf": "3.1.3",
     "xstate": "5.33.5"
@@ -209,7 +209,7 @@
     "source-map-js": "1.3.0",
     "tinypool": "2.2.0",
     "undici": "8.14.1",
-    "vite": "8.4.1"
+    "vite": "8.4.4"
   },
   "trustedDependencies": [
     "@moritzbrantner/timeline-editor",

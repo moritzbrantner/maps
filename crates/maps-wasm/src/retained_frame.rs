@@ -92,14 +92,26 @@ pub(crate) fn pack_frame_uniforms<K>(
     stride: u64,
     bytes: &mut Vec<u8>,
 ) -> Vec<(K, u32)> {
+    let frames = frames
+        .into_iter()
+        .map(|(key, frame)| (key, frame, view_projection, surface(frame)));
+    pack_viewed_frame_uniforms(frames, stride, bytes)
+}
+
+/// [`pack_frame_uniforms`] for frames that are each seen by a view and on a surface of their own.
+pub(crate) fn pack_viewed_frame_uniforms<K>(
+    frames: impl IntoIterator<Item = (K, LocalFrame, [f32; 16], [f32; 4])>,
+    stride: u64,
+    bytes: &mut Vec<u8>,
+) -> Vec<(K, u32)> {
     bytes.clear();
     let mut offsets = Vec::new();
-    for (key, frame) in frames {
-        let Some(matrix) = local_frame_matrix(view_projection, frame) else {
+    for (key, frame, view, surface) in frames {
+        let Some(matrix) = local_frame_matrix(view, frame) else {
             continue;
         };
         let offset = bytes.len();
-        bytes.extend_from_slice(&frame_uniform_bytes(matrix, surface(frame)));
+        bytes.extend_from_slice(&frame_uniform_bytes(matrix, surface));
         bytes.resize(offset + stride as usize, 0);
         offsets.push((key, offset as u32));
     }

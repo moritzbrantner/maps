@@ -9,11 +9,15 @@ use std::collections::{HashMap, HashSet};
 
 use maps_core::TileId;
 use maps_core::terrain::{
-    CoveredTile, HillshadeLayer, Mat4, ReliefFrame, ReliefPlanner, ReliefStyle, TILE_EXTENT,
-    TerrainCamera, TerrainTransform, latitude_of_mercator_y, terrain_tile_matrix,
+    CoveredTile, HillshadeLayer, LOG2_WORLD_WIDTH, MAX_LIGHTS, Mat4, ReliefFrame, ReliefPlanner,
+    ReliefStyle, TILE_EXTENT, TerrainCamera, TerrainTransform, light_rotation, terrain_tile_matrix,
+    tile_latitudes,
 };
 use web_sys::ImageBitmap;
 
+use crate::retained_frame::LocalFrame;
+use crate::terrain_drape::{overlaps, relative_square, terrain_tile_frame};
+use crate::wgpu_base_map::STENCIL_FORMAT;
 use crate::wgpu_mipmaps::{MipmapGenerator, mip_level_count};
 
 const PREPARE_SHADER: &str = include_str!("shaders/hillshade_prepare.wgsl");
@@ -23,15 +27,14 @@ const TERRAIN_SHADER: &str = include_str!("shaders/terrain.wgsl");
 /// Dynamic uniform slot: at least WebGPU's 256-byte offset alignment and the hillshade block.
 const SLOT: u64 = 512;
 const SLOTS: u64 = 2048;
-const MAX_LIGHTS: usize = 8;
 /// `RenderToTexture.rttSize`: terrain tile size (2 · 256) times `qualityFactor` 2.
-const RTT_SIZE: u32 = 1024;
+pub(crate) const RTT_SIZE: u32 = 1024;
 /// `Terrain.meshSize`.
 const MESH_SIZE: u32 = 128;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
 const RTT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-/// MapLibre's `getLog2WorldWidth` for the wrapping Mercator world.
-const LOG2_WORLD_WIDTH: f32 = 25.2562;
+/// Meters by which [`ReliefGpu::ground_relief`] changes.
+const GROUND_RELIEF_STEP: f64 = 250.0;
 /// Relief raster tiles kept beyond the current frame's.
 const RASTER_CACHE_TILES: usize = 256;
 /// `extTextureFilterAnisotropicMax` of the WebGL contexts MapLibre runs on.
@@ -75,28 +78,36 @@ struct RttTile {
     fingerprint: Fingerprint,
 }
 
-/// MapLibre's `RTTFingerprint` of a terrain tile target, without its zoom: relief paint is
-/// constant, so a target drawn at another zoom from the same tiles is the same image.
+/// MapLibre's `RTTFingerprint` of a terrain tile target.
 #[derive(Default, PartialEq)]
 struct Fingerprint {
     revision: u64,
-    /// `(layer kind, z, x, y)` of every source tile drawn.
+    /// `(layer kind, z, x, y)` of every relief source tile drawn.
     tiles: Vec<(usize, u8, u32, u32)>,
+    drape_revision: u64,
+    /// Where every draped tile lies in the target.
+    drape: Vec<[i64; 3]>,
+    /// The camera zoom draped line widths were drawn for. Relief paint is constant, so a target
+    /// without draped layers is the same image at every zoom.
+    zoom: Option<f64>,
 }
 
 /// `RTT_DIFFERENCES`, mildest first.
 enum Difference {
     None,
+    Zoom,
     SourceTiles,
     Revision,
 }
 
 impl Fingerprint {
     fn difference(&self, other: &Self) -> Difference {
-        if self.revision != other.revision {
+        if self.revision != other.revision || self.drape_revision != other.drape_revision {
             Difference::Revision
-        } else if self.tiles != other.tiles {
+        } else if self.tiles != other.tiles || self.drape != other.drape {
             Difference::SourceTiles
+        } else if self.zoom != other.zoom {
+            Difference::Zoom
         } else {
             Difference::None
         }
@@ -106,9 +117,33 @@ impl Fingerprint {
 /// A terrain tile draw: uniform offset, tile and its DEM texture key.
 type TerrainDraw = (u32, CoveredTile, Option<(usize, TileId)>);
 
+/// The map-plane layers that are draped on terrain this frame.
+pub(crate) struct Drape<'a> {
+    /// Changes whenever a draped layer would draw something else from the same tiles.
+    pub(crate) revision: u64,
+    pub(crate) tiles: &'a [LocalFrame],
+    /// Whether application shapes, which are not tiled, are draped too.
+    pub(crate) shapes: bool,
+    /// Whether the camera moves: targets then keep the line widths of another zoom.
+    pub(crate) moving: bool,
+}
+
+/// `(uniform offset, hillshade source and nearest, tile)`; no hillshade is the raster.
+type TargetTile = (u32, Option<(usize, bool)>, TileId);
+
+/// A terrain tile target to draw this frame: its relief layers go first, the drape follows.
+pub(crate) struct TargetDraw {
+    tile: CoveredTile,
+    /// Its square in the camera's local map plane.
+    pub(crate) frame: LocalFrame,
+    draws: Vec<TargetTile>,
+}
+
 /// Draws the main pass makes for relief this frame.
 #[derive(Default)]
 pub(crate) struct ReliefDraws {
+    /// Terrain tile targets that must be drawn before the main pass.
+    pub(crate) targets: Vec<TargetDraw>,
     /// `(uniform offset, terrain tile)` per terrain tile; non-empty means terrain is drawn.
     terrain: Vec<TerrainDraw>,
     /// `(uniform offset, source, DEM tile, nearest)` hillshade draws on the flat map.
@@ -147,6 +182,8 @@ fn matrix_f32(matrix: Mat4) -> [f32; 16] {
 pub(crate) struct ReliefGpu {
     planner: ReliefPlanner,
     camera: Option<ReliefCamera>,
+    /// Planned by [`Self::plan`] and drawn by [`Self::prepare`].
+    frame: Option<ReliefFrame>,
     wanted: Vec<(usize, TileId)>,
     uniforms: wgpu::Buffer,
     uniform_group: wgpu::BindGroup,
@@ -158,24 +195,28 @@ pub(crate) struct ReliefGpu {
     raster_sampler: wgpu::Sampler,
     surface_sampler: wgpu::Sampler,
     prepare_pipeline: wgpu::RenderPipeline,
-    hillshade_rtt: wgpu::RenderPipeline,
-    hillshade_main: wgpu::RenderPipeline,
+    hillshade_pipeline: wgpu::RenderPipeline,
     raster_rtt: wgpu::RenderPipeline,
     terrain_pipeline: wgpu::RenderPipeline,
     empty_dem_group: wgpu::BindGroup,
     dems: HashMap<(usize, TileId), DemTexture>,
     rasters: HashMap<TileId, SampledTexture>,
     rtts: HashMap<CoveredTile, RttTile>,
+    /// Targets take the surface's format and stencil, so that every layer pipeline fits them.
+    target_format: wgpu::TextureFormat,
+    target_stencil: Option<wgpu::TextureView>,
+    target_mipmaps: MipmapGenerator,
     mesh_vertices: wgpu::Buffer,
     mesh_indices: wgpu::Buffer,
     mesh_index_count: u32,
     depth: Option<(wgpu::TextureView, u32, u32)>,
     /// Bumped whenever a relief texture changes, so terrain targets redraw.
     revision: u64,
-    /// Whether this frame already redrew a target for a source-tile change.
+    /// Whether this frame already redrew a target for a source-tile or zoom change.
     stale_redrawn: bool,
     /// Targets left stale this frame; the host renders another frame.
     follow_up: bool,
+    ground: Option<[f64; 2]>,
 }
 
 impl ReliefGpu {
@@ -369,18 +410,7 @@ impl ReliefGpu {
             blend: None,
             depth: None,
         });
-        let hillshade_rtt = pipeline(Spec {
-            label: "Maps hillshade terrain-target pipeline",
-            shader: &hillshade_shader,
-            vertex: "vs_main",
-            fragment: "fs_main",
-            layouts: &[&uniform_layout, &sampled_layout],
-            buffers: &[],
-            format: RTT_FORMAT,
-            blend: Some(blend),
-            depth: None,
-        });
-        let hillshade_main = pipeline(Spec {
+        let hillshade_pipeline = pipeline(Spec {
             label: "Maps hillshade pipeline",
             shader: &hillshade_shader,
             vertex: "vs_main",
@@ -389,7 +419,7 @@ impl ReliefGpu {
             buffers: &[],
             format: surface_format,
             blend: Some(blend),
-            depth: main_stencil,
+            depth: main_stencil.clone(),
         });
         let raster_rtt = pipeline(Spec {
             label: "Maps terrain-target raster pipeline",
@@ -398,9 +428,9 @@ impl ReliefGpu {
             fragment: "fs_raster",
             layouts: &[&uniform_layout, &sampled_layout],
             buffers: &[],
-            format: RTT_FORMAT,
+            format: surface_format,
             blend: Some(blend),
-            depth: None,
+            depth: main_stencil,
         });
         let terrain_pipeline = pipeline(Spec {
             label: "Maps terrain pipeline",
@@ -485,6 +515,7 @@ impl ReliefGpu {
         Self {
             planner: ReliefPlanner::default(),
             camera: None,
+            frame: None,
             wanted: Vec::new(),
             uniforms,
             uniform_group,
@@ -496,14 +527,16 @@ impl ReliefGpu {
             raster_sampler,
             surface_sampler,
             prepare_pipeline,
-            hillshade_rtt,
-            hillshade_main,
+            hillshade_pipeline,
             raster_rtt,
             terrain_pipeline,
             empty_dem_group,
             dems: HashMap::new(),
             rasters: HashMap::new(),
             rtts: HashMap::new(),
+            target_format: surface_format,
+            target_stencil: None,
+            target_mipmaps: MipmapGenerator::new(device, surface_format),
             mesh_vertices,
             mesh_indices,
             mesh_index_count: indices.len() as u32,
@@ -511,6 +544,7 @@ impl ReliefGpu {
             revision: 0,
             stale_redrawn: false,
             follow_up: false,
+            ground: None,
         }
     }
 
@@ -539,6 +573,12 @@ impl ReliefGpu {
     /// Whether terrain targets were left stale for this frame, so the host renders again.
     pub(crate) fn needs_follow_up(&self) -> bool {
         self.follow_up
+    }
+
+    /// How far the terrain of the last frame falls and rises around the camera center (m), in
+    /// steps that do not change with every camera frame; `None` without terrain.
+    pub(crate) fn ground_relief(&self) -> Option<[f64; 2]> {
+        self.ground
     }
 
     pub(crate) fn set_camera(&mut self, camera: ReliefCamera) {
@@ -653,48 +693,58 @@ impl ReliefGpu {
         })
     }
 
-    /// Plans the frame, uploads changed DEM tiles and renders the hillshade prepare passes and
-    /// terrain tile targets. Returns the main-pass draws.
+    /// Plans the next frame: its tiles, and the ground its symbols stand on.
+    pub(crate) fn plan(&mut self) {
+        self.frame = self
+            .camera
+            .filter(|_| self.planner.is_active())
+            .and_then(|camera| {
+                self.planner.plan(TerrainCamera {
+                    longitude: camera.longitude,
+                    latitude: camera.latitude,
+                    zoom: camera.zoom,
+                    bearing: camera.bearing,
+                    pitch: camera.pitch,
+                    width: camera.width,
+                    height: camera.height,
+                    elevation: 0.0,
+                    min_elevation_for_current_tile: 0.0,
+                })
+            });
+    }
+
+    /// The planned frame's terrain in CSS px above the ground at the camera center, at a
+    /// tile-normalized point; `None` on flat ground.
+    pub(crate) fn ground(&self) -> Option<impl Fn(TileId, [f64; 2]) -> f64 + '_> {
+        let pixels_per_meter = self.frame.as_ref()?.transform.pixel_per_meter;
+        self.planner.style().terrain?;
+        Some(move |tile, uv| {
+            self.planner
+                .height_above_center(tile, uv)
+                .unwrap_or_default()
+                * pixels_per_meter
+        })
+    }
+
+    /// Uploads the planned frame's changed DEM tiles and renders the hillshade prepare passes.
+    /// Returns the terrain tile targets to draw and the main-pass draws.
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        mipmaps: &MipmapGenerator,
         surface: (u32, u32),
         margin: f64,
+        drape: &Drape<'_>,
     ) -> ReliefDraws {
-        let Some(camera) = self.camera.filter(|_| self.planner.is_active()) else {
-            return ReliefDraws::default();
-        };
-        let Some(frame) = self.planner.plan(TerrainCamera {
-            longitude: camera.longitude,
-            latitude: camera.latitude,
-            zoom: camera.zoom,
-            bearing: camera.bearing,
-            pitch: camera.pitch,
-            width: camera.width,
-            height: camera.height,
-            elevation: 0.0,
-            min_elevation_for_current_tile: 0.0,
-        }) else {
+        let (Some(camera), Some(frame)) = (self.camera, self.frame.take()) else {
             return ReliefDraws::default();
         };
         self.wanted.clone_from(&frame.wanted);
         self.upload_dems(device, queue);
         self.prune_rasters(&frame);
 
-        // The viewport image lands in the center of the margin-grown surface.
-        let clip_scale = [
-            camera.width / (camera.width + 2.0 * margin),
-            camera.height / (camera.height + 2.0 * margin),
-        ];
         let to_surface = |matrix: Mat4| {
-            let mut matrix = TerrainTransform::webgpu_clip(matrix);
-            for column in 0..4 {
-                matrix[column * 4] *= clip_scale[0];
-                matrix[column * 4 + 1] *= clip_scale[1];
-            }
-            matrix
+            TerrainTransform::surface_clip(matrix, [camera.width, camera.height], margin)
         };
 
         let mut slots = Slots { bytes: Vec::new() };
@@ -702,19 +752,40 @@ impl ReliefGpu {
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         self.encode_prepares(device, &frame, &mut slots, &mut encoder);
 
+        self.ground = self.planner.style().terrain.map(|_| {
+            let center = frame.transform.camera.elevation;
+            let [min, max] = frame
+                .terrain
+                .iter()
+                .filter_map(|tile| tile.min_max)
+                .fold([center; 2], |[low, high], (min, max)| {
+                    [low.min(min), high.max(max)]
+                });
+            [
+                ((min - center) / GROUND_RELIEF_STEP).floor() * GROUND_RELIEF_STEP,
+                ((max - center) / GROUND_RELIEF_STEP).ceil() * GROUND_RELIEF_STEP,
+            ]
+        });
         let mut draws = ReliefDraws::default();
         let transform = &frame.transform;
-        let mut redrawn = Vec::new();
         self.stale_redrawn = false;
         self.follow_up = false;
         if let Some(terrain) = self.planner.style().terrain {
             let exaggeration = terrain.exaggeration;
             let skirt = 40_075_016.685_578_5 / 2_f64.powf(camera.zoom.max(0.0)) / 5.0;
+            let world = 512.0 * camera.zoom.exp2();
+            let center = transform.center_mercator();
             for plan in &frame.terrain {
                 let tile = plan.tile;
-                if self.render_target(device, &frame, tile, &mut slots, &mut encoder, camera) {
-                    redrawn.push(tile);
-                }
+                let square = terrain_tile_frame(tile, [center[0], center[1]], world);
+                draws.targets.extend(self.plan_target(
+                    device,
+                    &frame,
+                    (tile, square),
+                    &mut slots,
+                    camera,
+                    drape,
+                ));
                 let dem = plan.dem.and_then(|dem| {
                     self.dems
                         .contains_key(&(terrain.source, dem))
@@ -777,11 +848,6 @@ impl ReliefGpu {
             queue.write_buffer(&self.uniforms, 0, &slots.bytes);
         }
         queue.submit([encoder.finish()]);
-        for tile in redrawn {
-            if let Some(target) = self.rtts.get(&tile) {
-                mipmaps.generate(device, queue, &target.texture);
-            }
-        }
         if draws.has_terrain() {
             self.ensure_depth(device, surface);
         }
@@ -975,17 +1041,18 @@ impl ReliefGpu {
         }
     }
 
-    /// Renders a terrain tile's target when its contents changed (`RenderToTexture.renderLayer`):
-    /// the raster layer's tiles, then each hillshade layer's. Returns whether it rendered.
-    fn render_target(
+    /// Decides whether a terrain tile's target must be drawn this frame, and with which relief
+    /// layers. The base map then draws it between [`Self::begin_target`] and
+    /// [`Self::finish_targets`].
+    fn plan_target(
         &mut self,
         device: &wgpu::Device,
         frame: &ReliefFrame,
-        terrain: CoveredTile,
+        (terrain, square): (CoveredTile, LocalFrame),
         slots: &mut Slots,
-        encoder: &mut wgpu::CommandEncoder,
         camera: ReliefCamera,
-    ) -> bool {
+        drape: &Drape<'_>,
+    ) -> Option<TargetDraw> {
         let bearing = camera.bearing;
         // (draw kind, tile, matrix): 0 raster, 1 + layer index hillshade.
         let mut contents: Vec<(usize, CoveredTile, Mat4)> = Vec::new();
@@ -1007,6 +1074,12 @@ impl ReliefGpu {
                 }
             }
         }
+        let draped: Vec<[i64; 3]> = drape
+            .tiles
+            .iter()
+            .filter(|tile| overlaps(square, **tile))
+            .map(|tile| relative_square(square, *tile))
+            .collect();
         // A rotated camera keeps the target, so viewport-anchored hillshade keeps the bearing it
         // was rendered at, as in MapLibre.
         let fingerprint = Fingerprint {
@@ -1015,17 +1088,25 @@ impl ReliefGpu {
                 .iter()
                 .map(|(kind, tile, _)| (*kind, tile.z, tile.x, tile.y))
                 .collect(),
+            drape_revision: drape.revision,
+            zoom: (drape.shapes || !draped.is_empty()).then_some(camera.zoom),
+            drape: draped,
         };
-        // `RenderToTexture.prepareForRender`: one stale target per frame redraws for a
-        // source-tile change, the rest follow in later frames; a revision redraws at once.
+        // `RenderToTexture.prepareForRender`: a target of another zoom stays while the camera
+        // moves; at rest, one stale target per frame redraws for its zoom or source tiles and
+        // the rest follow in later frames; a revision redraws at once.
         if let Some(target) = self.rtts.get(&terrain) {
             match fingerprint.difference(&target.fingerprint) {
-                Difference::None => return false,
-                Difference::SourceTiles if self.stale_redrawn => {
+                Difference::None => return None,
+                Difference::Zoom if drape.moving => {
                     self.follow_up = true;
-                    return false;
+                    return None;
                 }
-                Difference::SourceTiles => self.stale_redrawn = true,
+                Difference::Zoom | Difference::SourceTiles if self.stale_redrawn => {
+                    self.follow_up = true;
+                    return None;
+                }
+                Difference::Zoom | Difference::SourceTiles => self.stale_redrawn = true,
                 Difference::Revision => {}
             }
         }
@@ -1070,7 +1151,7 @@ impl ReliefGpu {
                     mip_level_count: mip_level_count(RTT_SIZE, RTT_SIZE),
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
-                    format: RTT_FORMAT,
+                    format: self.target_format,
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                         | wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
@@ -1084,63 +1165,6 @@ impl ReliefGpu {
                 }
             }
         };
-        let level0 = target.texture.create_view(&wgpu::TextureViewDescriptor {
-            label: None,
-            base_mip_level: 0,
-            mip_level_count: Some(1),
-            ..Default::default()
-        });
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &level0,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            for (offset, hillshade, id) in &draws {
-                match hillshade {
-                    None => {
-                        let Some(raster) = self.rasters.get(id) else {
-                            continue;
-                        };
-                        pass.set_pipeline(&self.raster_rtt);
-                        pass.set_bind_group(0, &self.uniform_group, &[*offset]);
-                        pass.set_bind_group(1, &raster.bind_group, &[]);
-                    }
-                    Some((source, nearest)) => {
-                        let Some(prepared) = self
-                            .dems
-                            .get(&(*source, *id))
-                            .and_then(|dem| dem.prepared.as_ref())
-                        else {
-                            continue;
-                        };
-                        pass.set_pipeline(&self.hillshade_rtt);
-                        pass.set_bind_group(0, &self.uniform_group, &[*offset]);
-                        pass.set_bind_group(
-                            1,
-                            if *nearest {
-                                &prepared.nearest
-                            } else {
-                                &prepared.linear
-                            },
-                            &[],
-                        );
-                    }
-                }
-                pass.draw(0..6, 0..1);
-            }
-        }
         self.rtts.insert(
             terrain,
             RttTile {
@@ -1148,7 +1172,103 @@ impl ReliefGpu {
                 ..target
             },
         );
-        true
+        self.target_stencil
+            .get_or_insert_with(|| target_stencil(device));
+        Some(TargetDraw {
+            tile: terrain,
+            frame: square,
+            draws,
+        })
+    }
+
+    /// Clears a terrain tile target and draws its raster and hillshade tiles. The pass has the
+    /// main pass's color format and stencil, for the draped layers that follow.
+    pub(crate) fn begin_target<'encoder>(
+        &self,
+        encoder: &'encoder mut wgpu::CommandEncoder,
+        target: &TargetDraw,
+    ) -> Option<wgpu::RenderPass<'encoder>> {
+        let level0 =
+            self.rtts
+                .get(&target.tile)?
+                .texture
+                .create_view(&wgpu::TextureViewDescriptor {
+                    label: None,
+                    base_mip_level: 0,
+                    mip_level_count: Some(1),
+                    ..Default::default()
+                });
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &level0,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: self.target_stencil.as_ref()?,
+                depth_ops: None,
+                stencil_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        for (offset, hillshade, id) in &target.draws {
+            match hillshade {
+                None => {
+                    let Some(raster) = self.rasters.get(id) else {
+                        continue;
+                    };
+                    pass.set_pipeline(&self.raster_rtt);
+                    pass.set_bind_group(0, &self.uniform_group, &[*offset]);
+                    pass.set_bind_group(1, &raster.bind_group, &[]);
+                }
+                Some((source, nearest)) => {
+                    let Some(prepared) = self
+                        .dems
+                        .get(&(*source, *id))
+                        .and_then(|dem| dem.prepared.as_ref())
+                    else {
+                        continue;
+                    };
+                    pass.set_pipeline(&self.hillshade_pipeline);
+                    pass.set_bind_group(0, &self.uniform_group, &[*offset]);
+                    pass.set_bind_group(
+                        1,
+                        if *nearest {
+                            &prepared.nearest
+                        } else {
+                            &prepared.linear
+                        },
+                        &[],
+                    );
+                }
+            }
+            pass.draw(0..6, 0..1);
+        }
+        Some(pass)
+    }
+
+    /// Builds the mipmaps of the targets drawn this frame, once their passes are submitted.
+    pub(crate) fn finish_targets(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        targets: &[TargetDraw],
+    ) {
+        for target in targets {
+            if let Some(target) = self.rtts.get(&target.tile) {
+                self.target_mipmaps.generate(device, queue, &target.texture);
+            }
+        }
     }
 
     fn ensure_depth(&mut self, device: &wgpu::Device, (width, height): (u32, u32)) {
@@ -1252,7 +1372,7 @@ impl ReliefGpu {
             else {
                 continue;
             };
-            pass.set_pipeline(&self.hillshade_main);
+            pass.set_pipeline(&self.hillshade_pipeline);
             pass.set_bind_group(0, &self.uniform_group, &[*offset]);
             pass.set_bind_group(
                 1,
@@ -1270,6 +1390,25 @@ impl ReliefGpu {
     }
 }
 
+fn target_stencil(device: &wgpu::Device) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("Maps terrain tile target stencil"),
+            size: wgpu::Extent3d {
+                width: RTT_SIZE,
+                height: RTT_SIZE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: STENCIL_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        })
+        .create_view(&wgpu::TextureViewDescriptor::default())
+}
+
 /// `hillshadeUniformValues`: matrix, tile latitude range, exaggeration, method, accent and the
 /// lights (direction turned by the bearing when anchored to the viewport).
 fn hillshade_uniform(
@@ -1278,9 +1417,7 @@ fn hillshade_uniform(
     tile: CoveredTile,
     bearing: f64,
 ) -> Vec<f32> {
-    let tiles = f64::from(1_u32 << tile.z);
-    let north = latitude_of_mercator_y(f64::from(tile.y) / tiles);
-    let south = latitude_of_mercator_y(f64::from(tile.y + 1) / tiles);
+    let [north, south] = tile_latitudes(tile);
     let mut values = matrix_f32(matrix).to_vec();
     values.extend(
         [
@@ -1294,11 +1431,7 @@ fn hillshade_uniform(
     values.extend(layer.accent);
     let count = layer.lights.len().min(MAX_LIGHTS);
     values.extend([count as f32, 0.0, 0.0, 0.0]);
-    let rotation = if layer.viewport_anchor {
-        bearing.to_radians()
-    } else {
-        0.0
-    };
+    let rotation = light_rotation(layer, bearing);
     for index in 0..MAX_LIGHTS {
         let light = layer.lights.get(index.min(count.saturating_sub(1)));
         let (altitude, direction) = light.map_or((0.0, 0.0), |light| {

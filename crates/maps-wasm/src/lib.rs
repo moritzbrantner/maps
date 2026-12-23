@@ -12,6 +12,7 @@
 //! new exports behind `wgpu-base-map` only when they need the GPU device.
 
 mod engine_scenario;
+mod relief_frames;
 mod retained_frame;
 mod retained_points;
 mod retained_polygons;
@@ -27,6 +28,7 @@ mod style_layer_frames;
     allow(dead_code)
 )]
 mod style_symbols;
+mod terrain_drape;
 mod vector_basemap_layout;
 #[cfg(all(
     target_arch = "wasm32",

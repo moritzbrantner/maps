@@ -8,7 +8,7 @@
 use crate::camera_flight::{CameraFlight, CameraPose};
 use crate::flat_runtime::validate_camera;
 use crate::{
-    FlatRasterRuntime, FlatRasterRuntimeError, MapBounds, MapCamera, RasterFramePlan,
+    FlatRasterRuntime, FlatRasterRuntimeError, GroundRelief, MapBounds, MapCamera, RasterFramePlan,
     RasterSourceSpec, ScreenCoordinate, TileId, WorldCoordinate, project_web_mercator,
     unproject_web_mercator, world_size,
 };
@@ -264,6 +264,11 @@ impl BoundedFlatRasterRuntime {
     /// The constant background; see [`FlatRasterRuntime::set_background_style`].
     pub fn set_background_style(&mut self, json: &str) -> Result<(), String> {
         self.inner.set_background_style(json)
+    }
+
+    /// See [`FlatRasterRuntime::set_ground_relief`].
+    pub fn set_ground_relief(&mut self, ground: Option<GroundRelief>) {
+        self.inner.set_ground_relief(ground);
     }
 
     /// The style's sky; see [`FlatRasterRuntime::set_sky_style`].

@@ -470,12 +470,16 @@ function polygonCollection(count: number, withPoint = false): PolygonCollection 
 }
 
 describe("GPU-retained application polygons (#196)", () => {
-  async function mountPolygons(collection: PolygonCollection, hoveredFeatureId?: string) {
+  async function mountPolygons(
+    collection: PolygonCollection,
+    hoveredFeatureId?: string,
+    mapStyle: Parameters<typeof MapsMapView>[0]["mapStyle"] = { tiles: false },
+  ) {
     let controller: MapSurfaceController | undefined;
     const content = (next: PolygonCollection, hovered?: string) => (
       <MapsMapView
         mapLabel="Retained polygons"
-        mapStyle={{ tiles: false }}
+        mapStyle={mapStyle}
         fitToData={false}
         initialViewState={{ center: [0, 0], zoom: 4 }}
         onMapControllerReady={(ready) => {
@@ -557,6 +561,43 @@ describe("GPU-retained application polygons (#196)", () => {
       expect(overlay.dataset.mapOverlayBackend).toBe("wgpu-retained");
       expect(paints.at(-1)?.order).toEqual([MAPS_WGPU_APPLICATION_RETAINED_POLYGONS, 1, 1]);
     });
+  });
+
+  it("keeps polygons retained on 3D terrain, and plans the tiles for it (#352)", async () => {
+    const range = new Float64Array([-250, 500]);
+    renderer.setReliefStyle = vi.fn();
+    renderer.setReliefCamera = vi.fn();
+    renderer.reliefRequests = vi.fn(() => []);
+    renderer.groundRelief = vi.fn(() => range);
+    runtime.setGroundRelief = vi.fn();
+    const terrainStyle = {
+      layers: [{ id: "base", source: "base", type: "raster" }],
+      sources: {
+        base: { tiles: ["https://tiles.test/{z}/{x}/{y}.png"], tileSize: 256, type: "raster" },
+        dem: { tiles: ["https://tiles.test/dem/{z}/{x}/{y}.png"], type: "raster-dem" },
+      },
+      terrain: { source: "dem" },
+      version: 8,
+    } as unknown as Parameters<typeof MapsMapView>[0]["mapStyle"];
+    const { container, controller } = await mountPolygons(
+      polygonCollection(3),
+      undefined,
+      terrainStyle,
+    );
+    await waitFor(() =>
+      expect(paints.at(-1)?.order).toEqual([MAPS_WGPU_APPLICATION_RETAINED_POLYGONS, 1, 1]),
+    );
+    expect(runtime.setGroundRelief).toHaveBeenCalledExactlyOnceWith(range);
+
+    // Terrain tile targets see the shapes from straight above, whatever the pitch.
+    act(() => {
+      controller().setViewState({ center: [0, 0], zoom: 4, pitch: 40 });
+      flushAnimationFrame();
+    });
+    const overlay = container.querySelector<HTMLCanvasElement>('[data-map-overlay-runtime="maps"]')!;
+    expect(overlay.dataset.mapOverlayBackend).toBe("wgpu-retained");
+    expect(paints.at(-1)?.order).toEqual([MAPS_WGPU_APPLICATION_RETAINED_POLYGONS, 1, 1]);
+    expect(runtime.setGroundRelief).toHaveBeenCalledTimes(1);
   });
 
   it("updates one changed polygon in place without re-uploading the group (#189)", async () => {
