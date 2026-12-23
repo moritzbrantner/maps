@@ -224,34 +224,36 @@ function summarizeAttribution(
   return { activeMs, presentWaitMs, round: attempt.round };
 }
 
-/** Only a valid hardware performance shortfall is eligible for a known time gap. */
+/**
+ * Image and interaction correctness block. The frame-time target does not (owner decision
+ * 2026-11-17, #343): a valid hardware ratio over FRAME_TIME_MARGIN is reported, with its known
+ * gap or as over target, and leaves `gates.time` false, so it never reads as parity. Invalid or
+ * incomparable hardware timing still fails: broken evidence is not a slow frame.
+ */
 export function judgeOracleGates(
   knownGaps: KnownGap[],
   imageOk: boolean,
   interactionOk: boolean,
   time: TimingSummary,
-  enforceTime: boolean,
+  hardwareTiming: boolean,
 ) {
   const timeOk =
-    !enforceTime ||
+    !hardwareTiming ||
     (time.validity === "valid" && time.ratio !== null && time.ratio <= FRAME_TIME_MARGIN);
   const gates: Record<Gate, boolean> = { image: imageOk, interaction: interactionOk, time: timeOk };
-  const verdicts: string[] = [];
-  let passed = true;
-  if (enforceTime && time.validity !== "valid") {
-    passed = false;
-    verdicts.push(`time INVALID: ${time.invalidReasons.join("; ") || "no timing measurements"}`);
-  }
-  // Incomparable hardware evidence fails separately, never through a known performance gap.
-  const judged: Gate[] =
-    enforceTime && time.validity === "valid"
-      ? ["image", "interaction", "time"]
-      : ["image", "interaction"];
-  for (const gate of judged) {
-    const gaps = knownGaps
+  const gapsFor = (gate: Gate) =>
+    knownGaps
       .filter((entry) => entry.gate === gate)
       .map((entry) => `#${entry.issue}`)
       .join(" ");
+  const verdicts: string[] = [];
+  let passed = true;
+  if (hardwareTiming && time.validity !== "valid") {
+    passed = false;
+    verdicts.push(`time INVALID: ${time.invalidReasons.join("; ") || "no timing measurements"}`);
+  }
+  for (const gate of ["image", "interaction"] as const) {
+    const gaps = gapsFor(gate);
     if (gates[gate] && gaps) {
       passed = false;
       verdicts.push(`${gate} PASSES: remove known gaps ${gaps}`);
@@ -262,9 +264,20 @@ export function judgeOracleGates(
       verdicts.push(`${gate} FAILS`);
     }
   }
-  if (!enforceTime && time.validity === "invalid") {
+  if (hardwareTiming && time.validity === "valid") {
+    const gaps = gapsFor("time");
+    if (timeOk && gaps) {
+      verdicts.push(`time PASSES: remove known gaps ${gaps} (not blocking)`);
+    } else if (!timeOk && gaps) {
+      verdicts.push(`time: known gap ${gaps}`);
+    } else if (!timeOk) {
+      verdicts.push(
+        `time OVER TARGET: ${time.ratio?.toFixed(2)}× MapLibre, no known gap recorded (not blocking, #343)`,
+      );
+    }
+  } else if (!hardwareTiming && time.validity === "invalid") {
     verdicts.push(`time unavailable (advisory): ${time.invalidReasons.join("; ")}`);
-  } else if (!enforceTime && time.ratio !== null && time.ratio > FRAME_TIME_MARGIN) {
+  } else if (!hardwareTiming && time.ratio !== null && time.ratio > FRAME_TIME_MARGIN) {
     verdicts.push("time slower (advisory)");
   }
   return { gates, passed, verdict: verdicts.length ? verdicts.join("; ") : "ok" };
