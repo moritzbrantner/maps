@@ -28,6 +28,7 @@ import {
   type ViewportAggregationQuery,
   type VisibleAggregationSummary,
 } from "./aggregation";
+import { createCanvasMapPlane } from "./canvas-map-plane";
 import {
   createCanvasMapSceneProjector,
   drawCanvasMapLabels,
@@ -861,13 +862,13 @@ export const MapsOverlayLayers = forwardRef<MapsOverlayLayersController, MapsOve
         // Sprite images for Canvas `fill-pattern` and `line-pattern` (#350); their arrival
         // redraws, so they are part of what the retained pixels show.
         const patternSource = canvasPatternSource?.() ?? null;
-        const drawOptions: CanvasMapDrawOptions =
-          patternSource && viewportQuery
-            ? {
-                ...interaction,
-                patterns: { ...patternSource, project, zoom: viewportQuery.zoom },
-              }
-            : interaction;
+        const drawOptions: CanvasMapDrawOptions = {
+          ...interaction,
+          plane: createCanvasMapPlane(mapPlaneScale, scene),
+          ...(patternSource && viewportQuery
+            ? { patterns: { ...patternSource, project, zoom: viewportQuery.zoom } }
+            : {}),
+        };
         const hasRaster = snapshot.renderSteps.some((step) => step.kind === "raster");
         const ratio = Math.max(1, window.devicePixelRatio || 1);
         const previous = lastDrawRef.current;

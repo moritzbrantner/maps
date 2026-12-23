@@ -21,7 +21,7 @@
   `queryRenderedFeatures` and style feature picking work on Canvas too. A Canvas fallback
   that cannot load its style layers reports it through `onError`. The oracle gains a
   Canvas2D lane (`bun run oracle -- --canvas`) over every scenario; its remaining Canvas
-  gaps (pitched overlays and vector basemaps, relief) are recorded per
+  gaps (pitched vector basemaps, relief) are recorded per
   scenario and owned by #470.
 - The Canvas2D fallback draws the Tileset basemap at its styled line widths (#470). It painted
   every tile into a bitmap with lines twice as wide and then stretched it between zooms.
@@ -31,7 +31,8 @@
   short), and patterns and dashes restart in every GeoJSON tile, as they already did on
   WebGPU. At rest, raster tiles sit on the pixel grid as MapLibre places them. Pitched and
   turned raster maps no longer show a wireframe of tile and triangle edges, and pitched tiles
-  reach the far edge and stop at the horizon.
+  reach the far edge and stop at the horizon. Under pitch, circles, strokes and line patterns
+  shrink with distance.
 - `flyTo` animates on `flatRuntime="maps"` (#433). The first-party runtime no longer jumps:
   it follows MapLibre's `flyTo` path (van Wijk & Nuij zoom-out/zoom-back curve, default
   curve 1.42 and speed 1.2, default ease; shortest path across the antimeridian and for the

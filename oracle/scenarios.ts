@@ -683,10 +683,6 @@ const canvasAntialiasing = (flipMeanMax: number, flipP99Max: number): CanvasLane
   flipMeanMax,
   flipP99Max,
 });
-const CANVAS_PITCHED_OVERLAY = canvasGap(
-  "image",
-  "Canvas draws circles and strokes at their screen size under pitch, not scaled with distance",
-);
 const CANVAS_RELIEF = canvasGap("image", "Canvas draws no hillshade or terrain relief");
 const canvasLanes: Record<string, CanvasLane> = {
   "atlas-flows": canvasAntialiasing(0.037, 0.2),
@@ -701,7 +697,7 @@ const canvasLanes: Record<string, CanvasLane> = {
   // The patterns are in phase; their texels are resampled along the line by Canvas's filter.
   "line-pattern": canvasAntialiasing(0.023, 0.27),
   "line-styles": canvasAntialiasing(0.01, 0.12),
-  pitch: { knownGaps: [CANVAS_PITCHED_OVERLAY] },
+  pitch: canvasAntialiasing(0.043, 0.27),
   // Distant rows are filtered without the anisotropic mipmaps MapLibre and WebGPU sample.
   "steep-pitch": canvasAntialiasing(0.03, 0.22),
   "steep-pitch-horizon": canvasAntialiasing(0.033, 0.25),
