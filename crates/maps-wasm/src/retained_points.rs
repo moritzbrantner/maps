@@ -171,7 +171,15 @@ pub(crate) enum InstanceUpload {
 pub(crate) struct RetainedPointState {
     points: RetainedPoints,
     anchor: Option<[f64; 2]>,
+    /// Counts in-place updates.
+    version: u64,
+    /// What [`Self::elevations`] last returned: the point version and the ground's key.
+    elevated: Option<(u64, GroundKey)>,
 }
+
+/// Which ground the points' elevations come from: the content of the DEM tiles and the tile zoom
+/// they are sampled at; `None` is flat ground.
+pub(crate) type GroundKey = Option<(u64, u8)>;
 
 impl RetainedPointState {
     /// Lowers a new group (see [`RetainedPoints::lower`]); it is encoded on its first draw.
@@ -185,6 +193,8 @@ impl RetainedPointState {
         Ok(Self {
             points,
             anchor: None,
+            version: 0,
+            elevated: None,
         })
     }
 
@@ -203,6 +213,7 @@ impl RetainedPointState {
         counters: &mut RetainedPointCounters,
     ) -> Result<Option<InstanceUpload>, &'static str> {
         self.points.replace(indices, lon_lat, paint)?;
+        self.version += 1;
         counters.prepared += indices.len() as u64;
         let Some(anchor) = self.anchor else {
             return Ok(None);
@@ -247,6 +258,30 @@ impl RetainedPointState {
         Some(InstanceUpload::Replace(bytes))
     }
 
+    /// One `f32` of elevation (m) per point, when the points or the ground under them changed
+    /// since the last call. Camera frames over the same ground do no per-point work.
+    pub(crate) fn elevations(
+        &mut self,
+        ground: GroundKey,
+        elevation: impl Fn([f64; 2]) -> f64,
+    ) -> Option<Vec<u8>> {
+        let key = (self.version, ground);
+        if self.elevated == Some(key) {
+            return None;
+        }
+        self.elevated = Some(key);
+        Some(
+            self.points
+                .world
+                .iter()
+                .flat_map(|world| {
+                    let meters = ground.map_or(0.0, |_| elevation(*world));
+                    (meters as f32).to_le_bytes()
+                })
+                .collect(),
+        )
+    }
+
     /// Local frames placing this group's anchor for the view: one per drawn world copy.
     pub(crate) fn frames<'a>(
         &self,
@@ -256,6 +291,18 @@ impl RetainedPointState {
             .into_iter()
             .flat_map(move |anchor| view.anchor_frames(anchor))
     }
+}
+
+/// A view of the local map plane as one of points in meters above sea level: `pixels_per_meter`
+/// CSS px high each, with `center` meters on the plane.
+pub(crate) fn elevated_view(view: [f32; 16], pixels_per_meter: f64, center: f64) -> [f32; 16] {
+    let mut elevated = view;
+    for row in 0..4 {
+        let up = f64::from(view[8 + row]) * pixels_per_meter;
+        elevated[8 + row] = up as f32;
+        elevated[12 + row] = (f64::from(view[12 + row]) - up * center) as f32;
+    }
+    elevated
 }
 
 /// `delta` wrapped into `[-0.5, 0.5)` world widths.
@@ -417,6 +464,61 @@ mod tests {
 
     fn paint() -> [f32; RETAINED_POINT_PAINT_LENGTH] {
         [4.0, 1.0, 0.1, 0.2, 0.3, 1.0, 1.0, 1.0, 1.0, 1.0]
+    }
+
+    #[test]
+    fn elevations_are_sampled_again_only_when_points_or_ground_change() {
+        let mut counters = RetainedPointCounters::default();
+        let paint = [1.0; 2 * RETAINED_POINT_PAINT_LENGTH];
+        let mut state =
+            RetainedPointState::prepare(&[0.0, 0.0, 90.0, 0.0], &paint, &mut counters).unwrap();
+        let floats = |bytes: Vec<u8>| -> Vec<f32> {
+            let chunks = bytes.as_chunks::<4>().0;
+            chunks
+                .iter()
+                .map(|chunk| f32::from_le_bytes(*chunk))
+                .collect()
+        };
+        let rising_east = |world: [f64; 2]| world[0] * 1000.0;
+        assert_eq!(
+            floats(state.elevations(None, rising_east).unwrap()),
+            [0.0, 0.0]
+        );
+        assert_eq!(state.elevations(None, rising_east), None);
+        let ground = Some((1, 8));
+        assert_eq!(
+            floats(state.elevations(ground, rising_east).unwrap()),
+            [500.0, 750.0]
+        );
+        assert_eq!(state.elevations(ground, rising_east), None);
+        assert!(state.elevations(Some((2, 8)), rising_east).is_some());
+        state
+            .update(
+                &[0],
+                &[90.0, 0.0],
+                &paint[..RETAINED_POINT_PAINT_LENGTH],
+                &mut counters,
+            )
+            .unwrap();
+        assert_eq!(
+            floats(state.elevations(Some((2, 8)), rising_east).unwrap()),
+            [750.0, 750.0]
+        );
+    }
+
+    #[test]
+    fn an_elevated_view_puts_the_center_elevation_on_the_map_plane() {
+        let mut view = [0.0_f32; 16];
+        view[0] = 1.0;
+        view[5] = 1.0;
+        view[9] = 0.5;
+        view[15] = 1.0;
+        let elevated = elevated_view(view, 0.25, 1000.0);
+        let up = |meters: f32| elevated[9] * meters + elevated[13];
+        assert_eq!(up(1000.0), 0.0);
+        // 400 m above the center are 100 px, which this view moves up by half.
+        assert_eq!(up(1400.0), 50.0);
+        assert_eq!(elevated_view(view, 0.0, 0.0)[12..], view[12..]);
     }
 
     #[test]

@@ -7,12 +7,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use maps_core::TileId;
 use maps_core::terrain::{
     CoveredTile, HillshadeLayer, LOG2_WORLD_WIDTH, MAX_LIGHTS, Mat4, ReliefFrame, ReliefPlanner,
     ReliefStyle, TILE_EXTENT, TerrainCamera, TerrainTransform, light_rotation, terrain_tile_matrix,
     tile_latitudes,
 };
+use maps_core::{TileId, WorldCoordinate, project_web_mercator, unproject_web_mercator};
 use web_sys::ImageBitmap;
 
 use crate::retained_frame::LocalFrame;
@@ -571,6 +571,41 @@ impl ReliefGpu {
     }
 
     /// Whether terrain targets were left stale for this frame, so the host renders again.
+    /// The ground points stand on in the planned frame: what its elevations depend on, the
+    /// CSS px per meter, and the elevation of the camera center; `None` on flat ground.
+    pub(crate) fn elevation_scale(&self) -> Option<(u64, f64, f64)> {
+        self.planner.style().terrain?;
+        let transform = &self.frame.as_ref()?.transform;
+        Some((
+            self.planner.content(),
+            transform.pixel_per_meter,
+            self.planner.center_elevation(),
+        ))
+    }
+
+    /// The elevation (m) at a Mercator point as a tile of zoom `z` samples it.
+    pub(crate) fn elevation_at(&self, world: [f64; 2], z: u8) -> f64 {
+        self.planner.elevation_at(world, z).unwrap_or_default()
+    }
+
+    /// The viewport point (CSS px) of a location on the terrain of the last frame.
+    pub(crate) fn project(&self, longitude: f64, latitude: f64) -> Option<[f64; 2]> {
+        let world = project_web_mercator(longitude, latitude)?;
+        // As the points themselves are elevated: at the floored zoom.
+        let zoom = (self.camera?.zoom + 1.0e-9).floor().clamp(0.0, 22.0) as u8;
+        self.planner.project_on_ground([world.x, world.y], zoom)
+    }
+
+    /// Where a viewport point (CSS px) meets the terrain of the last frame, in degrees.
+    pub(crate) fn unproject(&self, point: [f64; 2]) -> Option<[f64; 2]> {
+        let [x, y] = self.planner.raycast(point)?.mercator;
+        let location = unproject_web_mercator(WorldCoordinate {
+            x: x.rem_euclid(1.0),
+            y,
+        })?;
+        Some([location.longitude, location.latitude])
+    }
+
     pub(crate) fn needs_follow_up(&self) -> bool {
         self.follow_up
     }

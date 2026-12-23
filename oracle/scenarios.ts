@@ -689,6 +689,25 @@ export const scenarios: Scenario[] = [
     size: MAP_SIZE,
     steps: [],
   },
+  {
+    basemap: "vector",
+    camera: { bearing: 20, center: [8.4, 46.75], pitch: 55, zoom: 8.4 },
+    capability:
+      "labelled application points standing on 3D terrain, picked with the draped polygons where they are drawn",
+    knownGaps: [FRAME_TIME_GAP],
+    name: "terrain-picking",
+    origin: "Pointer picking on terrain (#352)",
+    size: MAP_SIZE,
+    // Close to an edge or a small circle: a pick on the flat plane is several pixels off.
+    steps: [
+      { at: [8.86, 46.83], kind: "hover", label: "hover the hexagon just inside its southern corner" },
+      { at: [8.86, 46.81], kind: "hover", label: "leave it just outside" },
+      { at: [8.31, 47.05], kind: "click", label: "select Luzern" },
+      { at: [8.55, 47.37], kind: "hover", label: "hover Zürich" },
+      { at: [7.94, 46.76], kind: "click", label: "select the frame just outside its hole" },
+      { at: [7.96, 46.76], kind: "hover", label: "hover just inside the hole" },
+    ],
+  },
 ];
 
 // The Canvas2D lane (#346) records each scenario's Canvas gaps here, owned by #470. Tileset
@@ -722,6 +741,12 @@ const canvasLanes: Record<string, CanvasLane> = {
   "hillshade-terrain": { knownGaps: [CANVAS_TERRAIN] },
   "terrain-drape": { knownGaps: [CANVAS_TERRAIN] },
   "terrain-symbols": { knownGaps: [CANVAS_TERRAIN] },
+  "terrain-picking": {
+    knownGaps: [
+      CANVAS_TERRAIN,
+      canvasGap("interaction", "Canvas keeps the ground flat, so it is picked where it lies flat"),
+    ],
+  },
   labels: canvasAntialiasing(0.033, 0.16),
   "line-dash-caps-joins": canvasAntialiasing(0.012, 0.15),
   // The patterns are in phase; their texels are resampled along the line by Canvas's filter.

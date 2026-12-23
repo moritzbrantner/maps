@@ -1070,6 +1070,11 @@ function referenceStyle(name: string) {
       style.layers.push(...LINE_LAYERS);
       return style;
     }
+    case "terrain-picking": {
+      const style = { ...vectorStyle(), glyphs: GLYPHS_URL, terrain: TERRAIN };
+      style.sources["dem-terrain"] = DEM_SOURCE;
+      return style;
+    }
     case "terrain-symbols": {
       const style = { ...vectorStyle(), terrain: TERRAIN };
       style.layers.push(...LINE_LABEL_LAYERS, ...SYMBOL_LAYERS);
@@ -1159,7 +1164,9 @@ function styleFor(): RasterMapStyle {
   if (scenario.basemap === "vector") {
     // Maps draws the basemap from `tileset`; MapLibre from the equivalent style.
     const style =
-      scenario.unsupported || tilesetLayers(scenario.name) ? referenceStyle(scenario.name) : vectorStyle();
+      scenario.unsupported || scenario.name === "terrain-picking" || tilesetLayers(scenario.name)
+        ? referenceStyle(scenario.name)
+        : vectorStyle();
     return style as unknown as RasterMapStyle;
   }
   return { ...rasterStyle(scenario.basemap), ...(scenario.sky ? { sky: scenario.sky } : {}) } as unknown as RasterMapStyle;
@@ -1376,6 +1383,28 @@ function renderScenario(name: string): (context: LayerContext) => ReactNode {
           layerId="comparison-clusters"
           points={comparisonPoints}
         />
+      );
+    case "terrain-picking":
+      return (context) => (
+        <>
+          <GeoJsonLayer
+            {...interactive("area", context)}
+            featureCollection={HATCHED_AREAS}
+            layerId="terrain-areas"
+            polygonFillColor="#7c3aed"
+            polygonFillOpacity={0.3}
+            polygonStrokeColor="#1e3a8a"
+            polygonStrokeWidth={1.5}
+          />
+          <PointLayer
+            {...interactive("town", context)}
+            getPointLabel={(feature) => feature.point.label ?? null}
+            layerId="terrain-towns"
+            pointColor="#b45309"
+            pointRadius={6}
+            points={TERRAIN_TOWNS}
+          />
+        </>
       );
     case "terrain-drape":
       return () => (
@@ -1620,6 +1649,12 @@ const province = (id: string, color: string, points: LngLat[]) => ({
  * `fill-pattern` GeoJSON fills (#323): a hatched hexagon over Central Switzerland and a
  * half-transparent hatched frame with a hole over the Bernese Oberland.
  */
+const TERRAIN_TOWNS: MapPoint[] = [
+  { id: "andermatt", label: "Andermatt", latitude: 46.64, longitude: 8.59 },
+  { id: "luzern", label: "Luzern", latitude: 47.05, longitude: 8.31 },
+  { id: "zuerich", label: "Zürich", latitude: 47.37, longitude: 8.55 },
+];
+
 const HATCHED_AREAS = {
   features: [
     {

@@ -411,7 +411,6 @@ fn transform_vec4(m: Mat4, v: [f64; 4]) -> [f64; 4] {
 }
 
 /// Projects a world point through a matrix to clip space.
-#[cfg(test)]
 #[must_use]
 pub fn project(m: Mat4, point: [f64; 3]) -> [f64; 4] {
     transform_vec4(m, [point[0], point[1], point[2], 1.0])

@@ -261,6 +261,18 @@ export type MapsCanvasFlatRuntimeController = {
   /** Called when the base renderer changes, e.g. WebGPU device loss falls back to Canvas. */
   subscribeBaseRenderer(listener: (renderer: MapsBaseRenderer) => void): () => void;
   unproject(x: number, y: number): [longitude: number, latitude: number];
+  /**
+   * 3D terrain as the last frame drew it (#352), or `null` on flat ground. `project` and
+   * `unproject` above stay on the flat map plane at the height of the camera center.
+   */
+  terrain(): MapsTerrainSurface | null;
+};
+
+export type MapsTerrainSurface = {
+  /** Where a viewport point (CSS px) meets the ground; `null` where it shows none. */
+  unproject(x: number, y: number): [longitude: number, latitude: number] | null;
+  /** Viewport points of packed `longitude, latitude` pairs on the ground; NaN when behind. */
+  projectPacked(coordinates: Float64Array): Float64Array;
 };
 
 /**
@@ -312,6 +324,8 @@ export type MapsBrowserRuntimeOptions = {
   maxZoom?: number;
   /** Prepare Map Layers before presenting a changed Rust camera. */
   onCameraFrame?: () => void;
+  /** 3D terrain was drawn: what stands on it can be placed against this frame. */
+  onTerrainFrame?: () => void;
   /**
    * A context menu that is not part of a rotate drag, delivered on release like MapLibre.
    * `client` is the viewport point, `position` the map-relative one.
@@ -772,6 +786,7 @@ export function createMapsBrowserRuntime(
       onError: (error) => config.onError?.(error),
       onRendererFailure: activateCanvasFallback,
       onCameraFrame: () => config.onCameraFrame?.(),
+      onTerrainFrame: () => config.onTerrainFrame?.(),
       // Animation frame request ids are positive: a pending camera frame is truthy.
       busy: () => flightFrame || cameraFrame || kineticFrame,
     });
@@ -949,6 +964,10 @@ export function createMapsBrowserRuntime(
         assertActive();
         return runtime.unproject(x, y);
       },
+      terrain() {
+        assertActive();
+        return frameSynchronizer.terrain();
+      },
     };
 
     activeController = controller;
@@ -1012,7 +1031,9 @@ export function createMapsBrowserRuntime(
     const position = pointerPosition(client.x, client.y);
     let coordinates: [longitude: number, latitude: number];
     try {
-      coordinates = runtime.unproject(position.x, position.y);
+      coordinates =
+        activeController?.terrain()?.unproject(position.x, position.y) ??
+        runtime.unproject(position.x, position.y);
     } catch {
       // A ray above the horizon meets no ground: nothing to open a menu for.
       return;
@@ -1415,6 +1436,7 @@ function createFrameSynchronizer({
   onError,
   onRendererFailure,
   onCameraFrame,
+  onTerrainFrame,
   busy,
 }: {
   loadTile: MapsTileImageLoader["load"];
@@ -1441,6 +1463,7 @@ function createFrameSynchronizer({
   onError: (error: unknown) => void;
   onRendererFailure: () => void;
   onCameraFrame: () => void;
+  onTerrainFrame: () => void;
   /** A camera frame (flight, gesture, inertia, command) is scheduled for the next frame. */
   busy: () => unknown;
 }) {
@@ -2103,7 +2126,8 @@ function createFrameSynchronizer({
       }
       return true;
     }
-    return presentByTranslation(frame);
+    // Raised ground does not move with the map plane, and is picked where it was drawn.
+    return !drapesOnTerrain() && presentByTranslation(frame);
   }
 
   function cancelRendererRetry() {
@@ -2222,6 +2246,7 @@ function createFrameSynchronizer({
         );
         if (relief()) syncRelief(currentRenderer);
         syncGroundRelief(currentRenderer);
+        if (drapesOnTerrain()) onTerrainFrame();
         if (tilesetLayers()) syncStyleRelayout(currentRenderer);
         stats.lastRenderMs = performance.now() - started;
         recordFrameStats(currentRenderer);
@@ -2365,6 +2390,14 @@ function createFrameSynchronizer({
   }
   function drapesOnTerrain() {
     return reliefTerrain && renderer() !== null;
+  }
+  function terrain(): MapsTerrainSurface | null {
+    const current = drapesOnTerrain() ? renderer() : null;
+    if (!current?.unprojectOnTerrain || !current.projectOnTerrain) return null;
+    return {
+      projectPacked: (coordinates) => current.projectOnTerrain!(coordinates),
+      unproject: (x, y) => current.unprojectOnTerrain!(x, y),
+    };
   }
 
   function isEmptyApplicationFrame(frame: MapsWgpuApplicationFrame | null) {
@@ -2794,6 +2827,7 @@ function createFrameSynchronizer({
     setApplicationFrame,
     setRetainedApplicationPoints,
     canvasPatternSource,
+    terrain,
     retainedApplicationPointsActive: () =>
       retainedPoints !== null &&
       retainedPoints.renderer === renderer() &&

@@ -8,6 +8,7 @@
 
 mod covering;
 mod dem;
+mod raycast;
 mod shade;
 mod style;
 mod transform;
@@ -19,6 +20,7 @@ pub use covering::{
     covering_tiles_within,
 };
 pub use dem::{DemData, DemEncoding};
+pub use raycast::TerrainHit;
 pub use shade::{
     LOG2_WORLD_WIDTH, MAX_LIGHTS, light_rotation, shade_hillshade_tile, tile_latitudes,
 };
@@ -126,6 +128,10 @@ pub struct ReliefPlanner {
     min_elevation: f64,
     /// DEM tiles whose pixels changed since the renderer last took them.
     dirty: BTreeSet<(usize, TileId)>,
+    /// The camera and terrain tiles of the last planned frame with terrain.
+    drawn: Option<(TerrainTransform, Vec<TerrainTilePlan>)>,
+    /// Counts the changes of the style and the DEM tiles.
+    content: u64,
 }
 
 impl ReliefPlanner {
@@ -146,6 +152,7 @@ impl ReliefPlanner {
         self.dems = dems;
         self.rasters.clear();
         self.dirty.clear();
+        self.content += 1;
     }
 
     #[must_use]
@@ -176,6 +183,7 @@ impl ReliefPlanner {
         let changed = self.dems.entry(source).or_default().insert(tile, dem);
         self.dirty
             .extend(changed.into_iter().map(|tile| (source, tile)));
+        self.content += 1;
         Ok(())
     }
 
@@ -292,6 +300,41 @@ impl ReliefPlanner {
                 .map(|elevation| elevation * terrain.exaggeration);
         }
         None
+    }
+
+    /// Changes whenever elevations may have.
+    #[must_use]
+    pub fn content(&self) -> u64 {
+        self.content
+    }
+
+    /// The elevation (m, exaggerated) at a Mercator point (`0..1`), as a tile of zoom `z` there
+    /// samples it; 0 where no DEM tile is loaded. `None` without terrain.
+    #[must_use]
+    pub fn elevation_at(&self, [x, y]: [f64; 2], z: u8) -> Option<f64> {
+        let terrain = self.style.terrain?;
+        let tiles = f64::from(z).exp2();
+        let (x, y) = (
+            x.rem_euclid(1.0) * tiles,
+            (y * tiles).clamp(0.0, tiles - f64::EPSILON * tiles),
+        );
+        let tile = CoveredTile {
+            z,
+            x: x as u32,
+            y: y as u32,
+            wrap: 0,
+        };
+        let elevation = self
+            .tile_elevation(tile, x.fract() * TILE_EXTENT, y.fract() * TILE_EXTENT)
+            .unwrap_or_default();
+        Some(elevation * terrain.exaggeration)
+    }
+
+    /// The elevation (m, exaggerated) of the ground at the camera center of the last planned
+    /// frame.
+    #[must_use]
+    pub fn center_elevation(&self) -> f64 {
+        self.elevation
     }
 
     /// How far the terrain at a tile-normalized point lies above the camera center of the last
@@ -494,6 +537,7 @@ impl ReliefPlanner {
             })
             .collect();
 
+        self.drawn = has_terrain.then(|| (transform.clone(), terrain_tiles.clone()));
         Some(ReliefFrame {
             transform,
             terrain: terrain_tiles,
