@@ -57,29 +57,12 @@ Map-Scoped Timeline, and Map UI.
 
 ## TDD Loop
 
-1. Pick an observable behavior or subsystem invariant that advances the current coherent implementation body.
-2. Add or update the narrowest useful test/evidence for that behavior.
-3. Run the narrowest red check:
+Start each behavior or subsystem invariant with the narrowest failing test or evidence, make it pass without violating the subsystem ownership contract, and refactor only while green. Stay with the current foundation until it has independently useful acceptance value; one green helper is not a stopping point.
 
-   ```sh
-   bun run test:tdd:run -- src/example.test.ts
-   ```
-
-   For source-driven changes, use related tests:
-
-   ```sh
-   bun run test:tdd:related -- src/example.ts
-   ```
-
-4. Implement the production change needed for green without violating the subsystem ownership contract.
-5. Re-run the same command until green.
-6. Refactor only while green, then re-run the same test command.
-7. Continue within the same coherent foundation until it has independently useful acceptance value; do not stop merely because one helper is green.
-
-Use watch mode when actively iterating:
-
-```sh
-bun run test:tdd -- src/example.test.ts
+```bash
+bun run test:tdd:run -- src/example.test.ts    # one test file
+bun run test:tdd:related -- src/example.ts     # tests related to a source file
+bun run test:tdd -- src/example.test.ts        # watch mode
 ```
 
 ## Agent Verification
