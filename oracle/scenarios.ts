@@ -93,7 +93,10 @@ export function isNorthUp(camera: Camera) {
 /** FLIP limits, as in render-engine: mean and 99th-percentile per-pixel error. */
 export const FLIP_MEAN_MAX = 0.005;
 export const FLIP_P99_MAX = 0.05;
-/** The first-party runtime may take at most this many times MapLibre's frame time. */
+/**
+ * The frame-time target: at most this many times MapLibre's. Reported on a hardware GPU, not
+ * blocking until the owner restores the gate (#343, 2026-11-17).
+ */
 export const FRAME_TIME_MARGIN = 1.1;
 
 /** One timed round in the fixture: untimed warm-up, then back-to-back frame batches. */
@@ -123,7 +126,8 @@ const MAP_SIZE = { height: 480, width: 720 };
  * Scenes that leave Maps at Chromium's WebGPU canvas floor (#343). On the RTX 3060 Ti
  * (Chrome 156, Vulkan; docs/evidence/oracle-frame-time-rtx3060ti-2026-11-16.md) Maps takes
  * 0.8–1.0 ms per uncapped frame in every one of them, the same as `background-only`, which
- * draws nothing but a background (0.81 ms). MapLibre's WebGL frames take 0.3–0.6 ms there.
+ * draws nothing but a background (0.81 ms). MapLibre's WebGL frames take 0.3–0.7 ms there.
+ * A documented exception, not a claim of frame-time parity.
  */
 const FRAME_TIME_GAP: KnownGap = {
   gate: "time",
@@ -285,7 +289,7 @@ export const scenarios: Scenario[] = [
     camera: { bearing: -20, center: [10.4, 51.2], pitch: 75, zoom: 5.55 },
     capability:
       "horizon in view: the band above it shows the page; pan and wheel starting over the sky hold no ground point",
-    knownGaps: [],
+    knownGaps: [FRAME_TIME_GAP],
     name: "steep-pitch-horizon",
     origin: "sky above the horizon and pointer input over it (#379)",
     size: MAP_SIZE,
@@ -295,7 +299,7 @@ export const scenarios: Scenario[] = [
     basemap: "zoom-tinted",
     camera: { bearing: -20, center: [10.4, 51.2], pitch: 85, zoom: 5.55 },
     capability: "the steepest pitch: a wide band above the horizon; pointer input over the sky",
-    knownGaps: [],
+    knownGaps: [FRAME_TIME_GAP],
     name: "steep-pitch-horizon-85",
     origin: "sky above the horizon and pointer input over it (#379)",
     size: MAP_SIZE,
@@ -305,7 +309,7 @@ export const scenarios: Scenario[] = [
     basemap: "zoom-tinted",
     camera: { bearing: -20, center: [10.4, 51.2], pitch: 78, zoom: 5.55 },
     capability: "the style's sky above the horizon: sky-color, horizon-color and their blend",
-    knownGaps: [],
+    knownGaps: [FRAME_TIME_GAP],
     name: "steep-pitch-sky",
     origin: "sky above the horizon and pointer input over it (#379)",
     size: MAP_SIZE,
@@ -317,7 +321,7 @@ export const scenarios: Scenario[] = [
     camera: { bearing: -20, center: [10.4, 51.2], pitch: 65, zoom: 5.55 },
     capability:
       "pitch above maxConstantZoomPitch: frustum-culled raster cover with far tiles from lower zooms; pan",
-    knownGaps: [],
+    knownGaps: [FRAME_TIME_GAP],
     name: "steep-pitch",
     origin: "pitched tile covering (#332), follow-up to the pitched camera (#328)",
     size: MAP_SIZE,
@@ -491,7 +495,7 @@ export const scenarios: Scenario[] = [
     camera: { bearing: 160, center: [8.6, 47.4], zoom: 7.2 },
     capability:
       "symbol-z-order under a turned camera: overlapping symbols drawn top-down (auto), viewport-y placement bottom-up, source order",
-    knownGaps: [],
+    knownGaps: [FRAME_TIME_GAP],
     name: "symbol-z-order",
     origin: "Milestone E cartography (#80): stacked markers that overlap in screen order (#346)",
     size: MAP_SIZE,
@@ -591,7 +595,7 @@ export const scenarios: Scenario[] = [
     camera: { bearing: -25, center: [8.4, 46.75], pitch: 50, zoom: 8.4 },
     capability:
       "fill-pattern under a pitched camera: tileset fill layer and GeoJSON fills on the projected path, perspective-correct",
-    knownGaps: [],
+    knownGaps: [FRAME_TIME_GAP],
     name: "fill-pattern-pitch",
     origin: "Patterned fills under a pitched camera (#350), follow-up of sprites and patterns (#323)",
     size: MAP_SIZE,
@@ -620,7 +624,7 @@ export const scenarios: Scenario[] = [
     basemap: "style",
     camera: { center: DEAD_SEA_SCROLLS, zoom: 5 },
     capability: "a constant background-only style as a tile-free base: pointer input over it",
-    knownGaps: [],
+    knownGaps: [FRAME_TIME_GAP],
     name: "background-only",
     origin: "church-atlas#8 background-only base (#170, #232)",
     tileFree: true,
@@ -636,7 +640,7 @@ export const scenarios: Scenario[] = [
     basemap: "style",
     camera: { center: DEAD_SEA_SCROLLS, zoom: 5 },
     capability: "a translucent constant background over the page behind the map",
-    knownGaps: [],
+    knownGaps: [FRAME_TIME_GAP],
     name: "background-only-translucent",
     origin: "church-atlas#8 background-only base (#170, #232)",
     tileFree: true,
@@ -647,7 +651,7 @@ export const scenarios: Scenario[] = [
     basemap: "style",
     camera: { bearing: 20, center: [9.0, 47.2], zoom: 8 },
     capability: "raster-dem hillshade over a raster basemap, light anchored to the rotated viewport",
-    knownGaps: [],
+    knownGaps: [FRAME_TIME_GAP],
     name: "hillshade",
     origin: "derived hillshade tilesets (#282); raster-dem and hillshade (#324)",
     size: MAP_SIZE,

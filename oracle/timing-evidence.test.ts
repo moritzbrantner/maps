@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 
+import { scenarios } from "./scenarios.ts";
 import {
   judgeOracleGates,
   summarizeTiming,
@@ -128,15 +129,54 @@ describe("oracle timing evidence and known performance gaps", () => {
     expect(judgeOracleGates([gap], true, true, time, true).passed).toBe(false);
   });
 
-  test("fails stale time exceptions when valid measurements actually pass", () => {
+  test("reports a slower scenario without a known gap, but never blocks on the ratio", () => {
+    const time = summarize(validAttempts());
+    const result = judgeOracleGates([], true, true, time, true);
+    expect(result.passed).toBe(true);
+    // Not parity: the gate stays unmet and the verdict carries the real ratio.
+    expect(result.gates.time).toBe(false);
+    expect(result.verdict).toBe(
+      `time OVER TARGET: ${time.ratio!.toFixed(2)}× MapLibre, no known gap recorded (not blocking, #343)`,
+    );
+  });
+
+  test("reports stale time exceptions when valid measurements meet the target", () => {
     const attempts = validAttempts().map((entry) => ({
       ...entry,
       batchMeansMs: [0.4, 0.4],
     }));
     const time = summarize(attempts);
     const result = judgeOracleGates([gap], true, true, time, true);
+    expect(result.passed).toBe(true);
+    expect(result.gates.time).toBe(true);
+    expect(result.verdict).toBe("time PASSES: remove known gaps #343 (not blocking)");
+  });
+
+  test("still fails stale image and interaction exceptions", () => {
+    const stale = { gate: "image" as const, issue: 470, reason: "closed" };
+    const result = judgeOracleGates([stale], true, true, summarize(validAttempts()), true);
     expect(result.passed).toBe(false);
-    expect(result.verdict).toContain("time PASSES: remove known gaps #343");
+    expect(result.verdict).toContain("image PASSES: remove known gaps #470");
+  });
+
+  test("records the nine owner-approved hardware floor exceptions of 2026-11-17", () => {
+    const approved = [
+      "background-only",
+      "background-only-translucent",
+      "fill-pattern-pitch",
+      "hillshade",
+      "steep-pitch",
+      "steep-pitch-horizon",
+      "steep-pitch-horizon-85",
+      "steep-pitch-sky",
+      "symbol-z-order",
+    ];
+    for (const name of approved) {
+      expect(
+        scenarios.find((scenario) => scenario.name === name)?.knownGaps,
+        name,
+      ).toContainEqual(expect.objectContaining({ gate: "time", issue: 343 }));
+    }
   });
 
   test("keeps software-adapter timing advisory, including unavailable samples", () => {

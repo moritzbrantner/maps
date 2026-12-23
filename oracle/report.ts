@@ -96,9 +96,11 @@ function gateCell(
   }
   const gaps = scenario.knownGaps.filter((entry) => entry.gate === gate);
   const ok = scenario.gates![gate];
-  const state = ok ? (gaps.length ? "stale" : "pass") : gaps.length ? "gap" : "fail";
+  // A valid ratio over the target is a shortfall, not a failure (#343).
+  const overTarget = gate === "time" && !ok && !gaps.length;
+  const state = ok ? (gaps.length ? "stale" : "pass") : gaps.length || overTarget ? "gap" : "fail";
   const badge = gaps.map((gap) => ` <a href="${ISSUES}${gap.issue}">#${gap.issue}</a>`).join("");
-  return `<td class="${state}">${text}${badge}</td>`;
+  return `<td class="${state}">${text}${overTarget ? " over target" : ""}${badge}</td>`;
 }
 
 /** Advisory frame attribution (#343); never a gate. */
@@ -227,8 +229,8 @@ a { color: inherit; }
 <main>
 <h1>Maps vs MapLibre oracle</h1>
 <p class="meta">Commit ${escape(report.commit ?? "unknown")} · MapLibre GL ${escape(report.maplibreVersion ?? "?")} · ${escape(report.generatedAt)}<br />
-Gates per scenario: FLIP mean ≤ ${report.flipMeanMax} and p99 ≤ ${report.flipP99Max} (or MapLibre's own noise floor, if higher); identical picked ids and bounds within ${report.boundsTolerancePx} px; frame time ≤ ${report.frameTimeMargin}× MapLibre (${report.frameTimeGate ? "enforced" : report.timingEnvironment ? "advisory" : "off"} on ${escape(report.adapter.renderer)}; each side's fastest of ${report.timing.rounds}+ interleaved rounds, a round being the median of ${report.timing.batches} batches of ${report.timing.batchFrames} back-to-back frames after a ${report.timing.warmupMs} ms warm-up; up to ${report.timing.retries} more round pairs before a ratio fails).<br />
-Overall: <strong>${report.passed ? "gate passes" : "gate fails"}</strong>; ${gated.filter((s) => s.gates!.image && s.gates!.interaction && s.gates!.time).length} of ${gated.length} gated scenarios ${report.frameTimeGate ? "at full parity" : "meeting active correctness gates"}, ${report.scenarios.length - gated.length} unsupported. Amber cells are valid measured shortfalls with known gaps, not parity passes; invalid hardware measurements fail independently. Grey cells are advisory or unsupported.</p>
+Gates per scenario: FLIP mean ≤ ${report.flipMeanMax} and p99 ≤ ${report.flipP99Max} (or MapLibre's own noise floor, if higher); identical picked ids and bounds within ${report.boundsTolerancePx} px; frame-time target ≤ ${report.frameTimeMargin}× MapLibre (${report.frameTimeGate ? "reported, not blocking" : report.timingEnvironment ? "advisory" : "off"} on ${escape(report.adapter.renderer)}; each side's fastest of ${report.timing.rounds}+ interleaved rounds, a round being the median of ${report.timing.batches} batches of ${report.timing.batchFrames} back-to-back frames after a ${report.timing.warmupMs} ms warm-up; up to ${report.timing.retries} more round pairs before a ratio is reported over target).<br />
+Overall: <strong>${report.passed ? "gate passes" : "gate fails"}</strong>; ${gated.filter((s) => s.gates!.image && s.gates!.interaction && s.gates!.time).length} of ${gated.length} gated scenarios ${report.frameTimeGate ? "at full parity" : "meeting active correctness gates"}, ${report.scenarios.length - gated.length} unsupported. Amber cells are valid measured shortfalls (known gaps, or frame times over target), not parity passes; invalid hardware measurements fail independently. Grey cells are advisory or unsupported.</p>
 ${report.timingEnvironment ? `<details><summary>Hardware, browser and build fingerprints</summary><pre>${escape(JSON.stringify({ adapter: report.adapter, environment: report.timingEnvironment, maplibreVersion: report.maplibreVersion, commit: report.commit }, null, 2))}</pre></details>` : ""}
 <div class="overview"><table>
 <thead><tr><th>scenario</th><th>image (FLIP mean / p99)</th><th>interaction</th><th>frame time (Maps / MapLibre)</th><th>result</th></tr></thead>
