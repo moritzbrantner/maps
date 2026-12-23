@@ -35,7 +35,7 @@ use crate::retained_polygons::{
 use crate::style_layer_frames::{
     DEFAULT_MAP_MAX_ZOOM, placement_zoom, style_frame_tiles, style_surface,
 };
-use crate::style_symbols::{SourceZooms, StyleDraw, StyleFrame, StyleSymbols};
+use crate::style_symbols::{Ground, SourceZooms, StyleDraw, StyleFrame, StyleSymbols};
 use crate::terrain_drape::{drape_view, overlaps};
 use crate::vector_basemap_layout::{
     FILL_VERTEX_SIZE, LINE_VERTEX_SIZE, STYLE_TABLE_SIZE, fill_index_bytes, fill_vertex_bytes,
@@ -2113,6 +2113,7 @@ impl MapsWgpuBaseMapRenderer {
 
         let vector_frames = self.vector_frames(placements);
         let vector_draws = self.prepare_vector_draws(&vector_frames, view_projection, clip);
+        self.relief.plan();
         let style_frame = self.prepare_style_layers(placements, view_projection, clip);
         let retained_point_draws = self.prepare_retained_point_draws(
             &application_geometry.draws,
@@ -2667,6 +2668,7 @@ impl MapsWgpuBaseMapRenderer {
         // The Canvas2D fallback prepares its frames the same way (`style_layer_frames`).
         let tiles = style_frame_tiles(placements, self.vector_max_zoom);
         let surface = style_surface(self.config.width, self.config.height, clip);
+        let ground = self.relief.ground();
         let mut frame = self.style_symbols.frame(
             &self.vector_source,
             &tiles,
@@ -2675,6 +2677,7 @@ impl MapsWgpuBaseMapRenderer {
             surface,
             &mut self.line_atlas,
             &mut self.images,
+            ground.as_ref().map(|height| height as Ground<'_>),
         );
         self.dash_atlas.upload(&self.queue, &self.line_atlas);
         if !frame.tile_frames.is_empty() {
