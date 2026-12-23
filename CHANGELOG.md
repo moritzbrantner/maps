@@ -36,6 +36,10 @@
   turned raster maps no longer show a wireframe of tile and triangle edges, and pitched tiles
   reach the far edge and stop at the horizon. Under pitch, circles, strokes and line patterns
   shrink with distance.
+- The Canvas2D fallback draws `hillshade` layers (#470), with every `hillshade-method` and
+  light the WebGPU backend draws. Rust plans the `raster-dem` tiles as for WebGPU and shades
+  them on the CPU, a few per frame; while the map turns, light anchored to the viewport stays
+  as it was until the camera rests. A style's 3D `terrain` stays flat on Canvas.
 - `flatRuntime="maps"` follows MapLibre 6.23 (#533), which the package now uses. A style's
   `sky` also draws fog over the ground: `fog-color`, `fog-ground-blend` and
   `horizon-fog-blend` are read as MapLibre does, fading in between 60° and 70° of pitch. A
