@@ -33,6 +33,8 @@ export function projectRasterLocalPoint(
   viewport: CanvasViewport,
   localX: number,
   localY: number,
+  /** A tile corner may lie past the far plane while the rest of its triangle is in view. */
+  beyondFarPlane = false,
 ): CanvasRasterScreenPoint | null {
   const matrix = renderCamera.viewProjection;
   const clipX = matrix[0] * localX + matrix[4] * localY + matrix[12];
@@ -62,7 +64,7 @@ export function projectRasterLocalPoint(
     !Number.isFinite(ndcY) ||
     !Number.isFinite(ndcZ) ||
     ndcZ < -CLIP_DEPTH_EPSILON ||
-    ndcZ > 1 + CLIP_DEPTH_EPSILON
+    (!beyondFarPlane && ndcZ > 1 + CLIP_DEPTH_EPSILON)
   ) {
     return null;
   }
@@ -105,7 +107,7 @@ export function buildCanvasRasterTriangles(
     for (let column = 0; column <= subdivisions; column += 1) {
       const u = column / subdivisions;
       const localX = placement.localWest + placement.localSize * u;
-      const screen = projectRasterLocalPoint(renderCamera, viewport, localX, localY);
+      const screen = projectRasterLocalPoint(renderCamera, viewport, localX, localY, true);
       vertices[row * rowLength + column] = screen
         ? {
             ...screen,
@@ -221,11 +223,136 @@ export function drawCanvasRasterTile(
     viewport,
     subdivisions,
   );
+  if (triangles.length === 0) return false;
+  const source = clampedTile(image);
+  const farY = farPlaneScreenY(renderCamera, viewport);
   let drawn = false;
-  for (const triangle of triangles) {
-    drawn = drawRasterTriangle(context, image, triangle, devicePixelRatio) || drawn;
+  context.save();
+  if (farY !== null) {
+    // A GPU cuts the ground at the far plane, on whole pixels.
+    const top = Math.round(farY * devicePixelRatio) / devicePixelRatio;
+    context.beginPath();
+    context.rect(0, top, viewport.width, viewport.height - top);
+    context.clip();
   }
+  for (const triangle of triangles) {
+    drawn = drawRasterTriangle(context, source, triangle, devicePixelRatio) || drawn;
+  }
+  context.restore();
   return drawn;
+}
+
+/**
+ * The screen height (CSS px) of the line where the camera's far plane meets the map plane, or
+ * `null` when it is not in view. The camera never rolls, so the line is horizontal.
+ */
+export function farPlaneScreenY(
+  renderCamera: MapsRasterRenderCamera,
+  viewport: CanvasViewport,
+): number | null {
+  const m = renderCamera.viewProjection;
+  // clip z = clip w on the plane: a x + b y + c = 0. Its point nearest the origin is enough.
+  const a = m[2] - m[3];
+  const b = m[6] - m[7];
+  const c = m[14] - m[15];
+  const squared = a * a + b * b;
+  if (!Number.isFinite(squared) || squared <= 1e-18) return null;
+  const point = projectRasterLocalPoint(
+    renderCamera,
+    viewport,
+    (-a * c) / squared,
+    (-b * c) / squared,
+    true,
+  );
+  return point && point.y > 0 && point.y < viewport.height ? point.y : null;
+}
+
+/** Texels of repeated edge around a clamped tile: enough for the overlap of a minified tile. */
+const CLAMP_TEXELS = 4;
+/** How far a piece reaches over its neighbours, in device px: past the antialiased edge. */
+const SEAM_OVERLAP = 0.75;
+
+type ClampedTile = { image: CanvasImageSource; offset: number };
+const clampedTiles = new WeakMap<object, ClampedTile>();
+
+/**
+ * The tile with its edge texels repeated outwards, as a GPU sampler clamps them. Pieces drawn
+ * from it can overlap instead of blending two antialiased edges with what lies below, which
+ * shows every tile and triangle edge as a hairline.
+ */
+function clampedTile(
+  image: CanvasImageSource & { height: number; width: number },
+): ClampedTile {
+  const known = clampedTiles.get(image);
+  if (known) return known;
+  const { height, width } = image;
+  const pad = CLAMP_TEXELS;
+  const context =
+    typeof OffscreenCanvas === "undefined"
+      ? null
+      : new OffscreenCanvas(width + 2 * pad, height + 2 * pad).getContext("2d");
+  let tile: ClampedTile = { image, offset: 0 };
+  if (context) {
+    const columns = [
+      [0, 1, 0, pad],
+      [0, width, pad, width],
+      [width - 1, 1, pad + width, pad],
+    ] as const;
+    const rows = [
+      [0, 1, 0, pad],
+      [0, height, pad, height],
+      [height - 1, 1, pad + height, pad],
+    ] as const;
+    for (const [sourceX, sourceWidth, x, w] of columns) {
+      for (const [sourceY, sourceHeight, y, h] of rows) {
+        context.drawImage(image, sourceX, sourceY, sourceWidth, sourceHeight, x, y, w, h);
+      }
+    }
+    tile = { image: context.canvas, offset: -pad };
+  }
+  clampedTiles.set(image, tile);
+  return tile;
+}
+
+/**
+ * The convex polygon with every edge moved outwards by `distance`. A corner moves at most four
+ * times as far, so slivers near the horizon do not grow spikes.
+ */
+export function expandConvexPolygon(
+  points: readonly CanvasRasterScreenPoint[],
+  distance: number,
+): CanvasRasterScreenPoint[] {
+  const area = points.reduce((sum, point, index) => {
+    const next = points[(index + 1) % points.length]!;
+    return sum + point.x * next.y - next.x * point.y;
+  }, 0);
+  const outward = area >= 0 ? 1 : -1;
+  const normal = (from: CanvasRasterScreenPoint, to: CanvasRasterScreenPoint) => {
+    const length = Math.hypot(to.x - from.x, to.y - from.y) || 1;
+    return {
+      x: (outward * (to.y - from.y)) / length,
+      y: (-outward * (to.x - from.x)) / length,
+    };
+  };
+  return points.map((point, index) => {
+    const before = normal(points[(index + points.length - 1) % points.length]!, point);
+    const after = normal(point, points[(index + 1) % points.length]!);
+    // The mitre of two unit normals; its length is distance / cos(half the turn).
+    const sum = { x: before.x + after.x, y: before.y + after.y };
+    const length = Math.max(Math.hypot(sum.x, sum.y), 1e-9);
+    const scale = distance * Math.min(2 / length ** 2, 4 / length);
+    return { x: point.x + sum.x * scale, y: point.y + sum.y * scale };
+  });
+}
+
+function clipTo(context: CanvasRenderingContext2D, points: readonly CanvasRasterScreenPoint[]) {
+  context.beginPath();
+  points.forEach((point, index) => {
+    if (index === 0) context.moveTo(point.x, point.y);
+    else context.lineTo(point.x, point.y);
+  });
+  context.closePath();
+  context.clip();
 }
 
 function isAffineQuad(
@@ -267,7 +394,23 @@ function drawAffineRasterTile(
   const d = (bottomLeft.y - topLeft.y) / image.height;
   if (![a, b, c, d, topLeft.x, topLeft.y].every(Number.isFinite)) return false;
 
+  // A turned tile's edges are antialiased across pixels; north-up ones follow the pixel grid.
+  const turned = Math.abs(b) > 1e-9 || Math.abs(c) > 1e-9;
+  const source = turned ? clampedTile(image) : { image, offset: 0 };
   context.save();
+  if (turned) {
+    const bottomRight = {
+      x: topRight.x + bottomLeft.x - topLeft.x,
+      y: topRight.y + bottomLeft.y - topLeft.y,
+    };
+    clipTo(
+      context,
+      expandConvexPolygon(
+        [topLeft, topRight, bottomRight, bottomLeft],
+        SEAM_OVERLAP / devicePixelRatio,
+      ),
+    );
+  }
   context.setTransform(
     devicePixelRatio * a,
     devicePixelRatio * b,
@@ -276,14 +419,14 @@ function drawAffineRasterTile(
     devicePixelRatio * topLeft.x,
     devicePixelRatio * topLeft.y,
   );
-  context.drawImage(image, 0, 0);
+  context.drawImage(source.image, source.offset, source.offset);
   context.restore();
   return true;
 }
 
 function drawRasterTriangle(
   context: CanvasRenderingContext2D,
-  image: CanvasImageSource,
+  source: ClampedTile,
   triangle: CanvasRasterTriangle,
   devicePixelRatio: number,
 ) {
@@ -291,12 +434,7 @@ function drawRasterTriangle(
   if (!transform) return false;
 
   context.save();
-  context.beginPath();
-  context.moveTo(triangle[0].x, triangle[0].y);
-  context.lineTo(triangle[1].x, triangle[1].y);
-  context.lineTo(triangle[2].x, triangle[2].y);
-  context.closePath();
-  context.clip();
+  clipTo(context, expandConvexPolygon(triangle, SEAM_OVERLAP / devicePixelRatio));
   context.setTransform(
     devicePixelRatio * transform.a,
     devicePixelRatio * transform.b,
@@ -305,7 +443,7 @@ function drawRasterTriangle(
     devicePixelRatio * transform.e,
     devicePixelRatio * transform.f,
   );
-  context.drawImage(image, 0, 0);
+  context.drawImage(source.image, source.offset, source.offset);
   context.restore();
   return true;
 }

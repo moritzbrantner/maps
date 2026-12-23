@@ -13,7 +13,7 @@ const SIZE = 512;
 const BACKGROUND = "#f9f4ee";
 
 type PaintRun = { path: Path2D; styleClass: MapsVectorBasemapStyleClass };
-type PaintPlan = { fills: PaintRun[]; lines: PaintRun[] };
+type PaintPlan = { fills: PaintRun[]; lines: PaintRun[]; vertices: number };
 type PaintContext = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
 const plans = new WeakMap<ShortbreadTilePixels, PaintPlan>();
@@ -52,7 +52,12 @@ function paintPlan(tile: ShortbreadTilePixels): PaintPlan {
     path.moveTo(first.x, first.y);
     for (const point of rest) path.lineTo(point.x, point.y);
   }
-  const plan = { fills, lines: [...outlines, ...lines] };
+  const count = (paths: readonly (readonly TilePixel[])[]) =>
+    paths.reduce((sum, path) => sum + path.length, 0);
+  const vertices =
+    count(tile.lines.map((line) => line.coordinates)) +
+    tile.polygons.reduce((sum, polygon) => sum + count(polygon.rings), 0);
+  const plan = { fills, lines: [...outlines, ...lines], vertices };
   plans.set(tile, plan);
   return plan;
 }
@@ -102,6 +107,25 @@ function traceOutline(path: Path2D, ring: readonly TilePixel[]) {
     path.lineTo(next.x, next.y);
     drawing = true;
   }
+}
+
+/**
+ * Vertices a frame may stroke and fill while the camera moves: about 7 ms in software-rendered
+ * Chromium, where copying the same tiles' bitmaps takes 5 ms whatever they hold.
+ */
+const MOTION_VERTEX_BUDGET = 60_000;
+
+/**
+ * Whether these tiles are too detailed to draw as geometry in every frame of a moving camera.
+ * Their bitmaps stand in until it rests, with lines scaled by at most the zoom fraction.
+ */
+export function needsShortbreadBitmaps(tiles: readonly ShortbreadTilePixels[]): boolean {
+  let vertices = 0;
+  for (const tile of tiles) {
+    vertices += paintPlan(tile).vertices;
+    if (vertices > MOTION_VERTEX_BUDGET) return true;
+  }
+  return false;
 }
 
 /** Paints in tile units; `unitsPerPx` keeps line widths in CSS px. */
