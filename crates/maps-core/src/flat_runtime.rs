@@ -1145,6 +1145,11 @@ impl FlatRasterRuntime {
             // while the browser renderer crossfades the new pixels into place.
             // Descendants, by contrast, only fill genuinely missing cover.
             let replacement_ready = self.ready.contains(&tile);
+            // Vector tiles do not crossfade: an ancestor under them would draw every line and
+            // translucent fill twice.
+            if replacement_ready && self.source.vector {
+                continue;
+            }
             for z in (self.source.min_zoom..tile.z).rev() {
                 let shift = tile.z - z;
                 let parent = TileId {
@@ -2419,6 +2424,30 @@ mod tests {
                  8/253/119@0 8/253/120@0 8/253/121@0 8/253/122@0"
             )
         );
+    }
+
+    #[test]
+    fn a_loaded_vector_tile_replaces_its_ancestor_instead_of_covering_it() {
+        let ancestors_drawn = |vector: bool| {
+            let mut runtime = runtime_with_camera([8.4, 46.75], 7.6, 0.0, 0.0, 720.0, 480.0);
+            runtime.source.vector = vector;
+            let load = |runtime: &mut FlatRasterRuntime| {
+                for _ in 0..20 {
+                    for tile in runtime.frame_plan().unwrap().requests {
+                        runtime.mark_loaded(tile);
+                    }
+                }
+                runtime.frame_plan().unwrap().placements
+            };
+            load(&mut runtime);
+            runtime.set_view_state(8.4, 46.75, 9.6).unwrap();
+            let placements = load(&mut runtime);
+            let deepest = placements.iter().map(|placed| placed.tile.z).max().unwrap();
+            placements.iter().any(|placed| placed.tile.z < deepest)
+        };
+        // Raster tiles fade in over their ancestor.
+        assert!(ancestors_drawn(false));
+        assert!(!ancestors_drawn(true));
     }
 
     #[test]
