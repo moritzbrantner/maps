@@ -4,9 +4,9 @@
 
 ### Minor Changes
 
-- `getGeoJsonTimelineSceneAtTime` keeps the plan of a scene transition between samples (#173), so
-  playing or scrubbing one `collection` no longer repeats its matching and polygon overlaps.
-  Results are unchanged; edited features, keyframes or options are planned anew.
+- `getGeoJsonTimelineSceneAtTime` keeps its work between samples (#173): transformed geometry,
+  the plan of a scene transition and its resampled outlines. Playing or scrubbing one
+  `collection` no longer repeats them. Results are unchanged; edits are taken up as before.
 - More Convenience Maps and Map Layers run on `flatRuntime="maps"` (#176 C). `PointMap`,
   `BubbleMap`, `FlowMap` and `GeoJsonMap` (and their `Flat*` variants, including
   `FlatGeoJsonMap`) take an optional `flatRuntime` prop; MapLibre stays the default. On the

@@ -4,7 +4,7 @@ import {
   normalizeGeometryParts,
   normalizeSupportedGeometry,
 } from "./temporal-geojson-geometry";
-import { interpolateTemporalGeoJsonGeometry } from "./temporal-geojson-interpolation";
+import { prepareTemporalGeoJsonGeometryInterpolation } from "./temporal-geojson-interpolation";
 import {
   clipPolygonLikeToVoronoiCell,
   createExpandedTopologyBounds,
@@ -1355,21 +1355,8 @@ function interpolatePlanFragment<TProperties extends Record<string, unknown>>(
         ];
   }
 
-  const interpolatedGeometry = interpolateTemporalGeoJsonGeometry(
-    fragment.fromGeometry,
-    fragment.toGeometry,
-    progress,
-    {
-      fallback: plan.fallback,
-      maxCoordinatesPerLine: plan.options.maxCoordinatesPerLine,
-      maxCoordinatesPerRing: plan.options.maxCoordinatesPerRing,
-      minResampleCoordinates: Math.max(
-        plan.options.minCoordinatesPerLine,
-        plan.options.minCoordinatesPerRing,
-      ),
-      strategy: getGeometryInterpolationStrategy(plan.algorithm),
-    },
-  );
+  const prepared = prepareFragment(fragment, fragment.fromGeometry, fragment.toGeometry, plan);
+  const interpolatedGeometry = prepared.geometryAt(progress);
 
   if (!interpolatedGeometry) {
     return [];
@@ -1386,7 +1373,7 @@ function interpolatePlanFragment<TProperties extends Record<string, unknown>>(
       id: fragment.id,
       properties: {
         ...((fragment.fromFeature?.properties ?? fragment.toFeature?.properties ?? {}) as TProperties),
-        flowArea: getGeometryArea(fragment.fromGeometry),
+        flowArea: prepared.flowArea,
         ...(fragment.overlapArea === undefined ? {} : { overlapArea: fragment.overlapArea }),
         ...(fragment.overlapRatio === undefined ? {} : { overlapRatio: fragment.overlapRatio }),
         ...(fragment.partMatchStrategy === undefined
@@ -1402,6 +1389,42 @@ function interpolatePlanFragment<TProperties extends Record<string, unknown>>(
       type: "Feature",
     },
   ];
+}
+
+type PreparedFragment = {
+  flowArea: number;
+  geometryAt: (progress: number) => TemporalGeoJsonSupportedGeometry | null;
+};
+
+/** What a fragment's frames share, made by the first frame that draws it and kept with the plan. */
+const preparedFragments = new WeakMap<object, PreparedFragment>();
+
+function prepareFragment<TProperties extends Record<string, unknown>>(
+  fragment: GeoJsonTransitionPlanFragment<TProperties>,
+  fromGeometry: TemporalGeoJsonSupportedGeometry,
+  toGeometry: TemporalGeoJsonSupportedGeometry,
+  plan: GeoJsonTransitionPlan<TProperties>,
+): PreparedFragment {
+  let prepared = preparedFragments.get(fragment);
+
+  if (!prepared) {
+    prepared = {
+      flowArea: getGeometryArea(fromGeometry),
+      geometryAt: prepareTemporalGeoJsonGeometryInterpolation(fromGeometry, toGeometry, {
+        fallback: plan.fallback,
+        maxCoordinatesPerLine: plan.options.maxCoordinatesPerLine,
+        maxCoordinatesPerRing: plan.options.maxCoordinatesPerRing,
+        minResampleCoordinates: Math.max(
+          plan.options.minCoordinatesPerLine,
+          plan.options.minCoordinatesPerRing,
+        ),
+        strategy: getGeometryInterpolationStrategy(plan.algorithm),
+      }),
+    };
+    preparedFragments.set(fragment, prepared);
+  }
+
+  return prepared;
 }
 
 function getGeometryInterpolationStrategy(

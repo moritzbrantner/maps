@@ -6,7 +6,7 @@ import {
   setGeoJsonTimelineFeatureTransform,
   type GeoJsonTimelineSceneOptions,
 } from "./entries/timeline";
-import { retainedTransitionPlansOf } from "./geojson-transition-plans";
+import { geoJsonTimelineRetentionOf } from "./geojson-timeline-retention";
 import type {
   GeoJsonPosition,
   TemporalGeoJsonGeometryFeature,
@@ -71,7 +71,7 @@ const OPTIONS: GeoJsonTimelineSceneOptions<Properties> = {
   defaultTransition: { algorithm: "topology-plan", durationMs: 500 },
 };
 
-const countsOf = (collection: Scenes) => ({ ...retainedTransitionPlansOf(collection).counts });
+const countsOf = (collection: Scenes) => ({ ...geoJsonTimelineRetentionOf(collection).counts });
 
 /** The scene without anything retained: a copied collection has no plans yet. */
 function sampleFresh(
@@ -83,7 +83,7 @@ function sampleFresh(
   return getGeoJsonTimelineSceneAtTime(structuredClone(collection), document, timeMs, options);
 }
 
-describe("retained transition plans", () => {
+describe("retained timeline work", () => {
   test("playing, scrubbing and turning back prepare each transition once", () => {
     const collection = scenes();
     const document = documentOf(collection);
@@ -93,8 +93,10 @@ describe("retained transition plans", () => {
     }
     const counts = countsOf(collection);
     // Split, merge and the neighbour's move.
-    expect(counts.prepared).toBe(3);
-    expect(counts.requested).toBe(3 * 3 * 4);
+    expect(counts.plansPrepared).toBe(3);
+    expect(counts.plansRequested).toBe(3 * 3 * 4);
+    // Every feature once: nothing about them changes over time.
+    expect(counts.geometriesTransformed).toBe(6);
   });
 
   test("a seek gives the frame that stepping there gives, and both what a fresh plan gives", () => {
@@ -177,10 +179,10 @@ describe("retained transition plans", () => {
       }
     };
     sampleAll();
-    expect(countsOf(collection).prepared).toBe(3);
+    expect(countsOf(collection).plansPrepared).toBe(3);
     collection.features[3] = rectangle("again", [0, 0, 5, 5], 2_000);
     sampleAll();
-    expect(countsOf(collection).prepared).toBe(4);
+    expect(countsOf(collection).plansPrepared).toBe(4);
   });
 
   test("changing a sampled frame does not reach the next one", () => {
@@ -198,14 +200,40 @@ describe("retained transition plans", () => {
     );
   });
 
+  test("a scene at rest gives geometry of its own to every caller", () => {
+    const collection = scenes();
+    const document = documentOf(collection);
+    const at = () => getGeoJsonTimelineSceneAtTime(collection, document, 100, OPTIONS);
+    const expected = JSON.stringify(at());
+    ringOf(at().features[0] as Feature)[0]![0] = 99;
+    expect(JSON.stringify(at())).toBe(expected);
+    expect(JSON.stringify(collection)).toBe(JSON.stringify(scenes()));
+  });
+
+  test("moving geometry is transformed for every sample, and only that", () => {
+    const collection = scenes();
+    const document = setGeoJsonTimelineFeatureTransform(documentOf(collection), "before", {
+      points: [
+        { offsetMs: 0, values: { longitudeOffset: 0 } },
+        { offsetMs: 1_000, values: { longitudeOffset: 1 } },
+      ],
+    });
+    for (const timeMs of [100, 200, 300]) {
+      expect(
+        JSON.stringify(getGeoJsonTimelineSceneAtTime(collection, document, timeMs, OPTIONS)),
+      ).toBe(JSON.stringify(sampleFresh(collection, document, timeMs)));
+    }
+    expect(countsOf(collection).geometriesTransformed).toBe(1 + 3);
+  });
+
   test("tracks a document no longer has lose their plans", () => {
     const collection = scenes();
     const document = documentOf(collection);
     getGeoJsonTimelineSceneAtTime(collection, document, 750, OPTIONS);
     const one = { ...document, tracks: document.tracks.slice(0, 1) };
     getGeoJsonTimelineSceneAtTime(collection, one, 750, OPTIONS);
-    expect(countsOf(collection).prepared).toBe(2);
+    expect(countsOf(collection).plansPrepared).toBe(2);
     getGeoJsonTimelineSceneAtTime(collection, document, 750, OPTIONS);
-    expect(countsOf(collection).prepared).toBe(3);
+    expect(countsOf(collection).plansPrepared).toBe(3);
   });
 });
