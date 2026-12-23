@@ -996,6 +996,8 @@ const tilesetLayers = (name: string): MapsTilesetLayers | null =>
                 ? { glyphs: GLYPHS_URL, layers: OVERSCALED_LAYERS }
               : name === "tileset-lines"
               ? { layers: LINE_LAYERS }
+              : name === "terrain-symbols"
+              ? { glyphs: GLYPHS_URL, layers: [...LINE_LABEL_LAYERS, ...SYMBOL_LAYERS] }
               : name === "terrain-drape"
               ? { layers: [...FILL_PATTERN_LAYERS, ...LINE_LAYERS] }
               : name === "fill-pattern" || name === "fill-pattern-pitch"
@@ -1066,6 +1068,12 @@ function referenceStyle(name: string) {
     case "tileset-lines": {
       const style = vectorStyle();
       style.layers.push(...LINE_LAYERS);
+      return style;
+    }
+    case "terrain-symbols": {
+      const style = { ...vectorStyle(), terrain: TERRAIN };
+      style.layers.push(...LINE_LABEL_LAYERS, ...SYMBOL_LAYERS);
+      style.sources["dem-terrain"] = DEM_SOURCE;
       return style;
     }
     case "terrain-drape": {
@@ -1414,6 +1422,7 @@ function renderScenario(name: string): (context: LayerContext) => ReactNode {
     case "symbol-overscaled":
     case "symbol-overscaled-deep":
     case "tileset-lines":
+    case "terrain-symbols":
     case "hillshade":
     case "hillshade-terrain":
     case "background-only-translucent":

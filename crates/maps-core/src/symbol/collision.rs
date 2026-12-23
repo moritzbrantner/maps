@@ -268,7 +268,7 @@ impl CollisionIndex {
         allow_overlap: bool,
     ) -> Option<[f64; 4]> {
         let projection = label.projection;
-        let (point, w) = (projection.project)(label.anchor);
+        let (point, w) = projection.at(label.anchor);
         if w <= 0.0 {
             return None;
         }
@@ -308,10 +308,8 @@ impl CollisionIndex {
             let mut visible = false;
             for offset in offsets {
                 let [x, y] = axes.apply(offset);
-                let (projected, w) = (projection.project)([
-                    label.anchor[0] + x * scale,
-                    label.anchor[1] + y * scale,
-                ]);
+                let (projected, w) =
+                    projection.at([label.anchor[0] + x * scale, label.anchor[1] + y * scale]);
                 visible |= w > 0.0;
                 points.push(projected);
             }
@@ -354,7 +352,7 @@ impl CollisionIndex {
     pub fn place_circles(&self, label: &LineCollision<'_>) -> Option<Vec<[f64; 3]>> {
         let context = label.context;
         let anchor_uv = [context.anchor[0] / EXTENT, context.anchor[1] / EXTENT];
-        let (_, w) = (context.projection.project)(anchor_uv);
+        let (_, w) = context.projection.at(anchor_uv);
         let ratio = context.projection.perspective_ratio(w);
         let font_size = if context.pitch_with_map {
             label.font_size / ratio
@@ -635,10 +633,8 @@ pub fn place_symbols_with_collisions(
             let icon_shift = bucket
                 .icon_translate
                 .uv(zoom, bearing, tile.projection.tile_px);
-            let text_project = tile.projection.shifted(text_shift);
-            let icon_project = tile.projection.shifted(icon_shift);
-            let text_projection = tile.projection.with(&text_project);
-            let icon_projection = tile.projection.with(&icon_project);
+            let text_projection = tile.projection.shifted(text_shift);
+            let icon_projection = tile.projection.shifted(icon_shift);
             for &(_, instance_index) in run {
                 let instance = &bucket.instances[instance_index];
                 let memory_key = (tile.tile, layer, instance_index);
@@ -836,11 +832,7 @@ mod tests {
         };
         // North up: the box keeps its shape on and off the map plane.
         let flat = |uv: [f64; 2]| ([uv[0] * 512.0, uv[1] * 512.0], 1.0);
-        let north_up = TileProjection {
-            project: &flat,
-            center_w: 1.0,
-            tile_px: 512.0,
-        };
+        let north_up = TileProjection::new(&flat, 1.0, 512.0);
         let expected = [346.0, 351.0, 366.0, 361.0];
         for pitch_with_map in [false, true] {
             let b = index
@@ -852,11 +844,7 @@ mod tests {
         }
         // Map east pointing down the screen (bearing 90°): the box stands upright.
         let turned = |uv: [f64; 2]| ([512.0 - uv[1] * 512.0, uv[0] * 512.0], 1.0);
-        let east_down = TileProjection {
-            project: &turned,
-            center_w: 1.0,
-            tile_px: 512.0,
-        };
+        let east_down = TileProjection::new(&turned, 1.0, 512.0);
         for pitch_with_map in [false, true] {
             let b = index
                 .place_aligned_box(&aligned(&east_down, pitch_with_map), icon, None, false)
@@ -873,11 +861,7 @@ mod tests {
         let icon = [-10.0, -5.0, 10.0, 5.0];
         // Map east pointing down the screen: the camera faces west of north.
         let turned = |uv: [f64; 2]| ([512.0 - uv[1] * 512.0, uv[0] * 512.0], 1.0);
-        let east_down = TileProjection {
-            project: &turned,
-            center_w: 1.0,
-            tile_px: 512.0,
-        };
+        let east_down = TileProjection::new(&turned, 1.0, 512.0);
         let label = AlignedLabel {
             projection: &east_down,
             anchor: [0.5, 0.5],
@@ -899,11 +883,7 @@ mod tests {
         let icon = [-10.0, -5.0, 10.0, 5.0];
         // Three times the centre distance: the shader's map-plane ratio is 2.
         let far = |uv: [f64; 2]| ([uv[0] * 512.0, uv[1] * 512.0], 3.0);
-        let projection = TileProjection {
-            project: &far,
-            center_w: 1.0,
-            tile_px: 512.0,
-        };
+        let projection = TileProjection::new(&far, 1.0, 512.0);
         let label = AlignedLabel {
             projection: &projection,
             anchor: [0.5, 0.5],
@@ -961,11 +941,7 @@ mod tests {
         let tiles = [PlacementTile {
             tile: TileId::new(0, 0, 0).unwrap(),
             buckets: &buckets,
-            projection: TileProjection {
-                project: &project,
-                center_w: 1.0,
-                tile_px: 400.0,
-            },
+            projection: TileProjection::new(&project, 1.0, 400.0),
         }];
         place_symbols(&tiles, 1, 400.0, 400.0, 0.0, 0.0, memory).remove(0)
     }
@@ -1190,11 +1166,7 @@ mod tests {
             let tiles = [PlacementTile {
                 tile: TileId::new(0, 0, 0).unwrap(),
                 buckets: &buckets,
-                projection: TileProjection {
-                    project: &project,
-                    center_w: 1.0,
-                    tile_px: 200.0,
-                },
+                projection: TileProjection::new(&project, 1.0, 200.0),
             }];
             place_symbols(&tiles, 1, 200.0, 100.0, 0.0, 0.0, &mut Default::default())[0]
                 .iter()
@@ -1248,11 +1220,7 @@ mod tests {
                 .map(|(tile, buckets)| PlacementTile {
                     tile: *tile,
                     buckets,
-                    projection: TileProjection {
-                        project: &project,
-                        center_w: 1.0,
-                        tile_px: 200.0,
-                    },
+                    projection: TileProjection::new(&project, 1.0, 200.0),
                 })
                 .collect();
             place_symbols(&tiles, 1, 200.0, 100.0, 1.0, 0.0, &mut Default::default())[0]

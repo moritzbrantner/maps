@@ -182,6 +182,8 @@ fn matrix_f32(matrix: Mat4) -> [f32; 16] {
 pub(crate) struct ReliefGpu {
     planner: ReliefPlanner,
     camera: Option<ReliefCamera>,
+    /// Planned by [`Self::plan`] and drawn by [`Self::prepare`].
+    frame: Option<ReliefFrame>,
     wanted: Vec<(usize, TileId)>,
     uniforms: wgpu::Buffer,
     uniform_group: wgpu::BindGroup,
@@ -513,6 +515,7 @@ impl ReliefGpu {
         Self {
             planner: ReliefPlanner::default(),
             camera: None,
+            frame: None,
             wanted: Vec::new(),
             uniforms,
             uniform_group,
@@ -690,7 +693,40 @@ impl ReliefGpu {
         })
     }
 
-    /// Plans the frame, uploads changed DEM tiles and renders the hillshade prepare passes.
+    /// Plans the next frame: its tiles, and the ground its symbols stand on.
+    pub(crate) fn plan(&mut self) {
+        self.frame = self
+            .camera
+            .filter(|_| self.planner.is_active())
+            .and_then(|camera| {
+                self.planner.plan(TerrainCamera {
+                    longitude: camera.longitude,
+                    latitude: camera.latitude,
+                    zoom: camera.zoom,
+                    bearing: camera.bearing,
+                    pitch: camera.pitch,
+                    width: camera.width,
+                    height: camera.height,
+                    elevation: 0.0,
+                    min_elevation_for_current_tile: 0.0,
+                })
+            });
+    }
+
+    /// The planned frame's terrain in CSS px above the ground at the camera center, at a
+    /// tile-normalized point; `None` on flat ground.
+    pub(crate) fn ground(&self) -> Option<impl Fn(TileId, [f64; 2]) -> f64 + '_> {
+        let pixels_per_meter = self.frame.as_ref()?.transform.pixel_per_meter;
+        self.planner.style().terrain?;
+        Some(move |tile, uv| {
+            self.planner
+                .height_above_center(tile, uv)
+                .unwrap_or_default()
+                * pixels_per_meter
+        })
+    }
+
+    /// Uploads the planned frame's changed DEM tiles and renders the hillshade prepare passes.
     /// Returns the terrain tile targets to draw and the main-pass draws.
     pub(crate) fn prepare(
         &mut self,
@@ -700,20 +736,7 @@ impl ReliefGpu {
         margin: f64,
         drape: &Drape<'_>,
     ) -> ReliefDraws {
-        let Some(camera) = self.camera.filter(|_| self.planner.is_active()) else {
-            return ReliefDraws::default();
-        };
-        let Some(frame) = self.planner.plan(TerrainCamera {
-            longitude: camera.longitude,
-            latitude: camera.latitude,
-            zoom: camera.zoom,
-            bearing: camera.bearing,
-            pitch: camera.pitch,
-            width: camera.width,
-            height: camera.height,
-            elevation: 0.0,
-            min_elevation_for_current_tile: 0.0,
-        }) else {
+        let (Some(camera), Some(frame)) = (self.camera, self.frame.take()) else {
             return ReliefDraws::default();
         };
         self.wanted.clone_from(&frame.wanted);

@@ -188,6 +188,7 @@ impl MapsStyleLayerFrames {
                 style_surface(width, height, clip),
                 &mut self.line_atlas,
                 &mut self.images,
+                None,
             )
         } else {
             StyleFrame::default()
@@ -591,6 +592,7 @@ mod tests {
             style_surface(720, 480, clip),
             &mut LineAtlas::new(),
             &mut images,
+            None,
         );
 
         let draws: Vec<u32> = expected.draws.iter().flat_map(pack_draw).collect();

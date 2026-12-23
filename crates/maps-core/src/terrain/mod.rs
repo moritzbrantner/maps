@@ -294,6 +294,24 @@ impl ReliefPlanner {
         None
     }
 
+    /// How far the terrain at a tile-normalized point lies above the camera center of the last
+    /// planned frame (m, exaggerated); 0 where no DEM tile is loaded, as MapLibre samples it.
+    /// `None` without terrain.
+    #[must_use]
+    pub fn height_above_center(&self, tile: TileId, [u, v]: [f64; 2]) -> Option<f64> {
+        let terrain = self.style.terrain?;
+        let covered = CoveredTile {
+            z: tile.z,
+            x: tile.x,
+            y: tile.y,
+            wrap: 0,
+        };
+        let elevation = self
+            .tile_elevation(covered, u * TILE_EXTENT, v * TILE_EXTENT)
+            .unwrap_or_default();
+        Some(elevation * terrain.exaggeration - self.elevation)
+    }
+
     /// Unexaggerated DEM elevation at tile-local `(x, y)` (`TerrainCoverage` sampler).
     fn tile_elevation(&self, tile: CoveredTile, x: f64, y: f64) -> Option<f64> {
         let terrain = self.style.terrain?;

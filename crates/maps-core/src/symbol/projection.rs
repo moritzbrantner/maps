@@ -58,11 +58,19 @@ impl LabelAxes {
     }
 }
 
+/// A tile-normalized point (`0..1`) in viewport CSS px with its clip `w`, the signed distance
+/// from the camera (the px are meaningless when it is not positive).
+pub type Projected = ([f64; 2], f64);
+
 /// How one tile's points reach the viewport this frame.
+#[derive(Clone, Copy)]
 pub struct TileProjection<'a> {
-    /// Tile-normalized point (`0..1`) to viewport CSS px and clip `w`, the signed distance
-    /// from the camera (the px are meaningless when it is not positive).
-    pub project: &'a dyn Fn([f64; 2]) -> ([f64; 2], f64),
+    /// A point on the ground.
+    project: &'a dyn Fn([f64; 2]) -> Projected,
+    /// On 3D terrain: a point at the height of the ground under another one.
+    level: Option<&'a dyn Fn([f64; 2], [f64; 2]) -> Projected>,
+    /// `text-translate` / `icon-translate`, tile-normalized.
+    shift: [f64; 2],
     /// The clip `w` of the viewport centre: MapLibre's `cameraToCenterDistance`.
     pub center_w: f64,
     /// The tile's size in CSS px at the drawn zoom.
@@ -70,21 +78,58 @@ pub struct TileProjection<'a> {
 }
 
 impl<'a> TileProjection<'a> {
-    /// The projection of points moved by `shift` (tile-normalized): `text-translate` /
-    /// `icon-translate`. Wrap it with [`TileProjection::with`].
-    pub fn shifted(&self, shift: [f64; 2]) -> impl Fn([f64; 2]) -> ([f64; 2], f64) + 'a {
-        let project = self.project;
-        move |uv| project([uv[0] + shift[0], uv[1] + shift[1]])
+    /// The projection of a tile on flat ground.
+    pub fn new(
+        project: &'a dyn Fn([f64; 2]) -> Projected,
+        center_w: f64,
+        tile_px: f64,
+    ) -> TileProjection<'a> {
+        Self {
+            project,
+            level: None,
+            shift: [0.0; 2],
+            center_w,
+            tile_px,
+        }
     }
 
-    /// This tile's projection through another point projection (see [`Self::shifted`]).
+    /// This projection on 3D terrain (#352): `level(uv, anchor)` puts `uv` at the height of the
+    /// ground under `anchor`, where `project` puts every point on the ground under itself.
     #[must_use]
-    pub fn with<'b>(&self, project: &'b dyn Fn([f64; 2]) -> ([f64; 2], f64)) -> TileProjection<'b> {
-        TileProjection {
-            project,
-            center_w: self.center_w,
-            tile_px: self.tile_px,
+    pub fn on_terrain(
+        self,
+        level: Option<&'a dyn Fn([f64; 2], [f64; 2]) -> Projected>,
+    ) -> TileProjection<'a> {
+        Self { level, ..self }
+    }
+
+    /// This projection of points moved by `shift` (tile-normalized).
+    #[must_use]
+    pub fn shifted(self, shift: [f64; 2]) -> TileProjection<'a> {
+        Self {
+            shift: self.moved(shift),
+            ..self
         }
+    }
+
+    fn moved(&self, uv: [f64; 2]) -> [f64; 2] {
+        [uv[0] + self.shift[0], uv[1] + self.shift[1]]
+    }
+
+    /// A tile-normalized point on the ground.
+    #[must_use]
+    pub fn at(&self, uv: [f64; 2]) -> Projected {
+        (self.project)(self.moved(uv))
+    }
+
+    /// A tile-normalized point of a symbol that lies on the map: all of it is as high as the
+    /// ground at its `anchor`, as in MapLibre's symbol shaders.
+    #[must_use]
+    pub fn at_level(&self, uv: [f64; 2], anchor: [f64; 2]) -> Projected {
+        self.level.map_or_else(
+            || self.at(uv),
+            |level| level(self.moved(uv), self.moved(anchor)),
+        )
     }
 
     /// `getPerspectiveRatio`.
@@ -124,8 +169,10 @@ impl<'a> TileProjection<'a> {
         };
         match (alignment.rotate_with_map, alignment.pitch_with_map) {
             (true, false) => {
-                let point = (self.project)(anchor).0;
-                let east = (self.project)([anchor[0] + 1.0 / EXTENT, anchor[1]]).0;
+                let point = self.at(anchor).0;
+                let east = self
+                    .at_level([anchor[0] + 1.0 / EXTENT, anchor[1]], anchor)
+                    .0;
                 let (to_east_x, to_east_y) = (east[0] - point[0], east[1] - point[1]);
                 let angle = (to_east_y / to_east_x).atan()
                     + if to_east_x < 0.0 {
@@ -148,7 +195,7 @@ impl<'a> TileProjection<'a> {
     /// camera.
     #[must_use]
     pub fn anchor(&self, uv: [f64; 2]) -> Option<([f64; 2], f64)> {
-        let (point, w) = (self.project)(uv);
+        let (point, w) = self.at(uv);
         (w > 0.0).then(|| (point, self.perspective_ratio(w)))
     }
 }
@@ -175,7 +222,7 @@ impl LineLabelContext<'_> {
         if self.pitch_with_map {
             (scale(uv, self.projection.tile_px), 1.0)
         } else {
-            (self.projection.project)(uv)
+            self.projection.at(uv)
         }
     }
 
@@ -183,7 +230,8 @@ impl LineLabelContext<'_> {
     #[must_use]
     pub fn to_viewport(&self, point: Point) -> (Point, f64) {
         if self.pitch_with_map {
-            (self.projection.project)(scale(point, 1.0 / self.projection.tile_px))
+            self.projection
+                .at(scale(point, 1.0 / self.projection.tile_px))
         } else {
             (point, 1.0)
         }
@@ -686,12 +734,24 @@ mod tests {
     }
 
     #[test]
+    fn symbols_on_the_map_keep_the_height_of_their_anchor() {
+        // Ground that rises to the east by its distance; height moves a point up the screen.
+        let raised = |[x, y]: [f64; 2], height: f64| ([x * 512.0, y * 512.0 - height], 1.0);
+        let project = |uv: [f64; 2]| raised(uv, uv[0] * 100.0);
+        let level = |uv: [f64; 2], anchor: [f64; 2]| raised(uv, anchor[0] * 100.0);
+        let flat = TileProjection::new(&project, 1.0, 512.0);
+        let terrain = flat.on_terrain(Some(&level)).shifted([0.25, 0.0]);
+        // The shift moves the point and the ground it stands on.
+        assert_eq!(terrain.at([0.25, 0.5]).0, [256.0, 206.0]);
+        assert_eq!(terrain.at([0.5, 0.5]).0, [384.0, 181.0]);
+        assert_eq!(terrain.at_level([0.5, 0.5], [0.25, 0.5]).0, [384.0, 206.0]);
+        // Flat ground has one height.
+        assert_eq!(flat.at_level([0.5, 0.5], [0.25, 0.5]), flat.at([0.5, 0.5]));
+    }
+
+    #[test]
     fn glyphs_follow_the_line_and_keep_upright() {
-        let projection = TileProjection {
-            project: &flat,
-            center_w: 1.0,
-            tile_px: 512.0,
-        };
+        let projection = TileProjection::new(&flat, 1.0, 512.0);
         // A right-to-left line with a corner: 16 tile units per px.
         let line = [[4000.0, 1600.0], [1600.0, 1600.0], [1600.0, 4000.0]];
         let context = LineLabelContext {

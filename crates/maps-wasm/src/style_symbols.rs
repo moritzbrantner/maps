@@ -11,7 +11,7 @@ use maps_core::symbol::layout::EXTENT;
 use maps_core::symbol::variable_anchors::render_shift;
 use maps_core::symbol::{
     AtlasRect, GlyphStore, IconQuad, ImageAtlas, ImageStore, LabelAxes, LayerBucket, LineGlyphs,
-    LineLabelContext, LinePattern, PatternVertex, PlacedSymbol, PlacementTile,
+    LineLabelContext, LinePattern, PatternVertex, PlacedSymbol, PlacementTile, Projected,
     RenderedFeatureIndex, StyleLayer, StyleLayerKind, SymbolAlignment, SymbolBucket,
     SymbolDrawState, SymbolGlyph, SymbolPaint, SymbolText, TileProjection, TileStyleBuckets,
     VariableAnchorMemory, draw_groups, layout_overscaled_tile, line_label_glyphs, parse_glyph_pbf,
@@ -37,7 +37,12 @@ pub(crate) const CIRCLE_INSTANCE_FLOATS: usize = 14;
 
 type TileKey = (u8, u32, u32);
 /// Tile-normalized point to viewport CSS px and clip w.
-type Projector<'a> = Box<dyn Fn([f64; 2]) -> ([f64; 2], f64) + 'a>;
+type Projector<'a> = Box<dyn Fn([f64; 2]) -> Projected + 'a>;
+type LevelProjector<'a> = Box<dyn Fn([f64; 2], [f64; 2]) -> Projected + 'a>;
+
+/// How high 3D terrain lies above the ground at the camera center, in CSS px at the camera zoom,
+/// at a tile-normalized point.
+pub(crate) type Ground<'a> = &'a dyn Fn(TileId, [f64; 2]) -> f64;
 
 struct StyleTile {
     z: u8,
@@ -435,6 +440,7 @@ impl StyleSymbols {
         surface: StyleSurface,
         line_atlas: &mut LineAtlas,
         images: &mut ImageStore,
+        ground: Option<Ground<'_>>,
     ) -> StyleFrame {
         let mut frame = StyleFrame::default();
         self.rendered = None;
@@ -442,21 +448,22 @@ impl StyleSymbols {
             return frame;
         }
         let vp: [f64; 16] = std::array::from_fn(|index| f64::from(view_projection[index]));
-        let clip = |x: f64, y: f64| {
+        // A point `z` CSS px above the map plane.
+        let clip = |x: f64, y: f64, z: f64| {
             [
-                vp[0] * x + vp[4] * y + vp[12],
-                vp[1] * x + vp[5] * y + vp[13],
-                vp[3] * x + vp[7] * y + vp[15],
+                vp[0] * x + vp[4] * y + vp[8] * z + vp[12],
+                vp[1] * x + vp[5] * y + vp[9] * z + vp[13],
+                vp[3] * x + vp[7] * y + vp[11] * z + vp[15],
             ]
         };
-        let center_depth = clip(0.0, 0.0)[2];
+        let center_depth = clip(0.0, 0.0, 0.0)[2];
         let viewport = (
             surface.width - 2.0 * surface.margin,
             surface.height - 2.0 * surface.margin,
         );
         // Viewport CSS px and depth of a local map-plane point.
         let to_viewport = |x: f64, y: f64| -> Option<([f64; 2], f64)> {
-            let [cx, cy, w] = clip(x, y);
+            let [cx, cy, w] = clip(x, y, 0.0);
             if w.is_nan() || w <= 0.0 {
                 return None;
             }
@@ -473,7 +480,10 @@ impl StyleSymbols {
         let zoom = f64::from(first_tile.z) + (first_frame.size / 512.0).log2();
         // MapLibre's `transform.tileZoom`: dashes keep their px length at the floored zoom.
         let tile_zoom = (zoom + 1.0e-9).floor().clamp(0.0, f64::from(u8::MAX)) as u8;
-        let tile_visible = |local: &LocalFrame| tile_meets_viewport(local, &to_viewport, viewport);
+        // Raised ground brings tiles into view that the map plane leaves outside.
+        let tile_visible = |local: &LocalFrame| {
+            ground.is_some() || tile_meets_viewport(local, &to_viewport, viewport)
+        };
         let (placements, relayout) =
             self.prepare_tiles(source, placements, zooms, tile_zoom, images, &tile_visible);
         let placements = placements.as_slice();
@@ -633,9 +643,9 @@ impl StyleSymbols {
         }
         let tile_ids: Vec<TileId> = visible.iter().map(|(tile, _, _)| *tile).collect();
         let order = symbol_tile_order(&tile_ids, bearing);
-        // Viewport CSS px and clip w of a local map-plane point, also behind the camera.
-        let project = |x: f64, y: f64| -> ([f64; 2], f64) {
-            let [cx, cy, w] = clip(x, y);
+        // Viewport CSS px and clip w of a local point, also behind the camera.
+        let project = |x: f64, y: f64, z: f64| -> Projected {
+            let [cx, cy, w] = clip(x, y, z);
             (
                 [
                     (cx / w + 1.0) / 2.0 * surface.width - surface.margin,
@@ -644,29 +654,35 @@ impl StyleSymbols {
                 w,
             )
         };
-        let projectors: Vec<Projector<'_>> = order
+        let projectors: Vec<(LevelProjector<'_>, Projector<'_>)> = order
             .iter()
             .map(|index| {
-                let local = visible[*index].1;
-                Box::new(move |uv: [f64; 2]| {
+                let (tile, local, _) = visible[*index];
+                let level = move |uv: [f64; 2], anchor: [f64; 2]| {
                     project(
                         local.west + uv[0] * local.size,
                         local.north - uv[1] * local.size,
+                        ground.map_or(0.0, |height| height(tile, anchor)),
                     )
-                }) as Projector<'_>
+                };
+                (
+                    Box::new(level) as LevelProjector<'_>,
+                    Box::new(move |uv: [f64; 2]| level(uv, uv)) as Projector<'_>,
+                )
             })
             .collect();
         let placement_tiles: Vec<PlacementTile<'_>> = order
             .iter()
             .zip(&projectors)
-            .map(|(index, project)| PlacementTile {
+            .map(|(index, (level, project))| PlacementTile {
                 tile: visible[*index].0,
                 buckets: &visible[*index].2.buckets,
-                projection: TileProjection {
-                    project: project.as_ref(),
-                    center_w: center_depth,
-                    tile_px: visible[*index].1.size,
-                },
+                projection: TileProjection::new(
+                    project.as_ref(),
+                    center_depth,
+                    visible[*index].1.size,
+                )
+                .on_terrain(ground.is_some().then_some(level.as_ref())),
             })
             .collect();
         let (placed, collisions) = place_symbols_with_collisions(
@@ -875,8 +891,7 @@ impl StyleSymbols {
                                 bucket
                                     .icon_translate
                                     .uv(zoom, bearing, tile_projection.tile_px);
-                            let shifted = tile_projection.shifted(shift);
-                            let projection = tile_projection.with(&shifted);
+                            let projection = tile_projection.shifted(shift);
                             let mut quads = Vec::new();
                             for symbol in tile_symbols.iter().filter(|symbol| symbol.icon) {
                                 let instance = &bucket.instances[symbol.instance];
@@ -957,7 +972,7 @@ impl StyleSymbols {
                                     ) else {
                                         continue;
                                     };
-                                    let anchor_w = (projection.project)(instance.anchor).1;
+                                    let anchor_w = projection.at(instance.anchor).1;
                                     let ratio =
                                         projection.size_ratio(anchor_w, bucket.icon_pitch_with_map);
                                     let mut size = feature_size;
@@ -974,10 +989,13 @@ impl StyleSymbols {
                                                 point[1] + sin * x + cos * y,
                                             ];
                                             if bucket.icon_pitch_with_map {
-                                                let (viewport_point, w) = (projection.project)([
-                                                    label[0] / projection.tile_px,
-                                                    label[1] / projection.tile_px,
-                                                ]);
+                                                let (viewport_point, w) = projection.at_level(
+                                                    [
+                                                        label[0] / projection.tile_px,
+                                                        label[1] / projection.tile_px,
+                                                    ],
+                                                    instance.anchor,
+                                                );
                                                 quad_context.map_vertex(viewport_point, w)
                                             } else {
                                                 quad_context.viewport_vertex(label)
@@ -1090,8 +1108,7 @@ impl StyleSymbols {
                                 bucket
                                     .text_translate
                                     .uv(zoom, bearing, tile_projection.tile_px);
-                            let shifted = tile_projection.shifted(shift);
-                            let projection = &tile_projection.with(&shifted);
+                            let projection = &tile_projection.shifted(shift);
                             let text_size = bucket.text_size.at_zoom(zoom);
                             let mut quads = Vec::new();
                             for symbol in tile_symbols.iter().filter(|symbol| symbol.text) {
@@ -1184,7 +1201,7 @@ impl StyleSymbols {
                                 };
                                 // The shader's perspective ratio: on the map plane it grows
                                 // with the distance, as the plane shrinks.
-                                let anchor_w = (projection.project)(instance.anchor).1;
+                                let anchor_w = projection.at(instance.anchor).1;
                                 let ratio = projection.size_ratio(anchor_w, bucket.pitch_with_map);
                                 let mut size = font_size;
                                 if !bucket.icon_offset {
@@ -1207,10 +1224,13 @@ impl StyleSymbols {
                                             point[1] + sin * x + cos * y,
                                         ];
                                         if bucket.pitch_with_map {
-                                            let (viewport_point, w) = (projection.project)([
-                                                label[0] / projection.tile_px,
-                                                label[1] / projection.tile_px,
-                                            ]);
+                                            let (viewport_point, w) = projection.at_level(
+                                                [
+                                                    label[0] / projection.tile_px,
+                                                    label[1] / projection.tile_px,
+                                                ],
+                                                instance.anchor,
+                                            );
                                             quad_context.map_vertex(viewport_point, w)
                                         } else {
                                             quad_context.viewport_vertex(label)
@@ -1458,6 +1478,7 @@ struct SymbolPlane<'a> {
     context: QuadContext,
     projection: &'a TileProjection<'a>,
     pitch_with_map: bool,
+    anchor: [f64; 2],
     origin: [f64; 2],
     axes: LabelAxes,
     /// The shader's perspective ratio at the anchor.
@@ -1473,11 +1494,12 @@ impl<'a> SymbolPlane<'a> {
         alignment: SymbolAlignment,
         bearing: f64,
     ) -> Option<Self> {
-        let (point, w) = (projection.project)(anchor);
+        let (point, w) = projection.at(anchor);
         (w > 0.0).then(|| Self {
             context,
             projection,
             pitch_with_map: alignment.pitch_with_map,
+            anchor,
             origin: if alignment.pitch_with_map {
                 [
                     anchor[0] * projection.tile_px,
@@ -1502,10 +1524,13 @@ impl<'a> SymbolPlane<'a> {
         let [x, y] = self.axes.apply(offset);
         let point = [origin[0] + x, origin[1] + y];
         if self.pitch_with_map {
-            let (viewport_point, w) = (self.projection.project)([
-                point[0] / self.projection.tile_px,
-                point[1] / self.projection.tile_px,
-            ]);
+            let (viewport_point, w) = self.projection.at_level(
+                [
+                    point[0] / self.projection.tile_px,
+                    point[1] / self.projection.tile_px,
+                ],
+                self.anchor,
+            );
             self.context.map_vertex(viewport_point, w)
         } else {
             self.context.viewport_vertex(point)
@@ -1990,6 +2015,7 @@ mod tests {
                     },
                     &mut LineAtlas::new(),
                     &mut images,
+                    None,
                 );
                 let mut retained: Retained = symbols
                     .tiles
@@ -2178,7 +2204,73 @@ mod tests {
             },
             &mut LineAtlas::new(),
             images,
+            None,
         )
+    }
+
+    #[test]
+    fn circles_and_labels_stand_on_raised_ground() {
+        let mut images = ImageStore::default();
+        let mut symbols = StyleSymbols::default();
+        symbols
+            .set_layers(
+                r##"[
+                {"id":"dots","type":"circle","source":"v","source-layer":"places",
+                 "paint":{"circle-radius":5,"circle-color":"#1f2937"}},
+                {"id":"labels","type":"symbol","source":"v","source-layer":"places",
+                 "layout":{"text-field":["get","name"],"text-font":["NotoSans-Regular"]}}
+            ]"##,
+                &mut images,
+            )
+            .unwrap();
+        symbols
+            .upload("s", (7, 66, 45), &places_tile(), &mut images)
+            .unwrap();
+        add_glyphs(&mut symbols, &mut images);
+        let tile = TileId::new(7, 66, 45).unwrap();
+        let local = LocalFrame {
+            west: -256.0,
+            north: 256.0,
+            size: 512.0,
+        };
+        // A view in which a point moves up the screen by half its height.
+        let mut view_projection = [0.0_f32; 16];
+        view_projection[0] = 2.0 / 720.0;
+        view_projection[5] = 2.0 / 480.0;
+        view_projection[9] = 1.0 / 480.0;
+        view_projection[10] = 1.0;
+        view_projection[15] = 1.0;
+        let mut tops = |ground: Option<Ground<'_>>| {
+            let frame = symbols.frame(
+                "s",
+                &[(tile, local)],
+                SourceZooms::new(14, 22.0),
+                view_projection,
+                StyleSurface {
+                    width: 720.0,
+                    height: 480.0,
+                    margin: 0.0,
+                    pixel_ratio: 1.0,
+                },
+                &mut LineAtlas::new(),
+                &mut images,
+                ground,
+            );
+            assert_eq!(frame.placed_labels, 1);
+            [frame.circles[1], frame.glyphs[1]]
+        };
+        let height = |id: TileId, uv: [f64; 2]| {
+            assert_eq!(id, tile);
+            // The place is in the middle of the tile.
+            assert!((uv[0] - 0.5).abs() < 0.01 && (uv[1] - 0.5).abs() < 0.01);
+            96.0
+        };
+        let flat = tops(None);
+        let raised = tops(Some(&height));
+        for (flat, raised) in flat.iter().zip(raised) {
+            // 48 px of 480, over a clip range of 2.
+            assert!((raised - flat - 0.2).abs() < 1e-4, "{flat} -> {raised}");
+        }
     }
 
     /// The first glyph of one Zürich label under a local-to-clip matrix, as
@@ -2219,6 +2311,7 @@ mod tests {
             },
             &mut LineAtlas::new(),
             &mut images,
+            None,
         );
         assert_eq!(frame.placed_labels, 1);
         let vertex = |index: usize| {
