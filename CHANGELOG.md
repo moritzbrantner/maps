@@ -25,16 +25,21 @@
   scenario and owned by #470.
 - The Canvas2D fallback draws the Tileset basemap at its styled line widths (#470). It painted
   every tile into a bitmap with lines twice as wide and then stretched it between zooms.
-  Without pitch it now draws the tile's geometry into the frame, so lines keep their CSS px
-  width and stay sharp; pitched and fading tiles still use the bitmap, at the right width.
+  It now draws the tile's geometry into the frame, so lines keep their CSS px width and stay
+  sharp; fading tiles still use the bitmap, at the right width.
   While the camera zooms or turns over dense tiles the bitmaps stand in, and the exact lines
-  return when it rests.
+  return when it rests. Under pitch the geometry is projected too, where a bitmap of each tile
+  was warped into place: lines stay sharp and narrow with distance.
   GeoJSON `linePattern` lines repeat at MapLibre's period on Canvas (the repeat was up to 11%
   short), and patterns and dashes restart in every GeoJSON tile, as they already did on
   WebGPU. At rest, raster tiles sit on the pixel grid as MapLibre places them. Pitched and
   turned raster maps no longer show a wireframe of tile and triangle edges, and pitched tiles
   reach the far edge and stop at the horizon. Under pitch, circles, strokes and line patterns
   shrink with distance.
+- The Canvas2D fallback draws `hillshade` layers (#470), with every `hillshade-method` and
+  light the WebGPU backend draws. Rust plans the `raster-dem` tiles as for WebGPU and shades
+  them on the CPU, a few per frame; while the map turns, light anchored to the viewport stays
+  as it was until the camera rests. A style's 3D `terrain` stays flat on Canvas.
 - `flatRuntime="maps"` follows MapLibre 6.23 (#533), which the package now uses. A style's
   `sky` also draws fog over the ground: `fog-color`, `fog-ground-blend` and
   `horizon-fog-blend` are read as MapLibre does, fading in between 60° and 70° of pitch. A

@@ -9,8 +9,9 @@ use std::collections::{HashMap, HashSet};
 
 use maps_core::TileId;
 use maps_core::terrain::{
-    CoveredTile, HillshadeLayer, Mat4, ReliefFrame, ReliefPlanner, ReliefStyle, TILE_EXTENT,
-    TerrainCamera, TerrainTransform, latitude_of_mercator_y, terrain_tile_matrix,
+    CoveredTile, HillshadeLayer, LOG2_WORLD_WIDTH, MAX_LIGHTS, Mat4, ReliefFrame, ReliefPlanner,
+    ReliefStyle, TILE_EXTENT, TerrainCamera, TerrainTransform, light_rotation, terrain_tile_matrix,
+    tile_latitudes,
 };
 use web_sys::ImageBitmap;
 
@@ -23,15 +24,12 @@ const TERRAIN_SHADER: &str = include_str!("shaders/terrain.wgsl");
 /// Dynamic uniform slot: at least WebGPU's 256-byte offset alignment and the hillshade block.
 const SLOT: u64 = 512;
 const SLOTS: u64 = 2048;
-const MAX_LIGHTS: usize = 8;
 /// `RenderToTexture.rttSize`: terrain tile size (2 · 256) times `qualityFactor` 2.
 const RTT_SIZE: u32 = 1024;
 /// `Terrain.meshSize`.
 const MESH_SIZE: u32 = 128;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
 const RTT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-/// MapLibre's `getLog2WorldWidth` for the wrapping Mercator world.
-const LOG2_WORLD_WIDTH: f32 = 25.2562;
 /// Relief raster tiles kept beyond the current frame's.
 const RASTER_CACHE_TILES: usize = 256;
 /// `extTextureFilterAnisotropicMax` of the WebGL contexts MapLibre runs on.
@@ -683,18 +681,8 @@ impl ReliefGpu {
         self.upload_dems(device, queue);
         self.prune_rasters(&frame);
 
-        // The viewport image lands in the center of the margin-grown surface.
-        let clip_scale = [
-            camera.width / (camera.width + 2.0 * margin),
-            camera.height / (camera.height + 2.0 * margin),
-        ];
         let to_surface = |matrix: Mat4| {
-            let mut matrix = TerrainTransform::webgpu_clip(matrix);
-            for column in 0..4 {
-                matrix[column * 4] *= clip_scale[0];
-                matrix[column * 4 + 1] *= clip_scale[1];
-            }
-            matrix
+            TerrainTransform::surface_clip(matrix, [camera.width, camera.height], margin)
         };
 
         let mut slots = Slots { bytes: Vec::new() };
@@ -1278,9 +1266,7 @@ fn hillshade_uniform(
     tile: CoveredTile,
     bearing: f64,
 ) -> Vec<f32> {
-    let tiles = f64::from(1_u32 << tile.z);
-    let north = latitude_of_mercator_y(f64::from(tile.y) / tiles);
-    let south = latitude_of_mercator_y(f64::from(tile.y + 1) / tiles);
+    let [north, south] = tile_latitudes(tile);
     let mut values = matrix_f32(matrix).to_vec();
     values.extend(
         [
@@ -1294,11 +1280,7 @@ fn hillshade_uniform(
     values.extend(layer.accent);
     let count = layer.lights.len().min(MAX_LIGHTS);
     values.extend([count as f32, 0.0, 0.0, 0.0]);
-    let rotation = if layer.viewport_anchor {
-        bearing.to_radians()
-    } else {
-        0.0
-    };
+    let rotation = light_rotation(layer, bearing);
     for index in 0..MAX_LIGHTS {
         let light = layer.lights.get(index.min(count.saturating_sub(1)));
         let (altitude, direction) = light.map_or((0.0, 0.0), |light| {

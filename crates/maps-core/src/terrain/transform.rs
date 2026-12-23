@@ -265,6 +265,19 @@ impl TerrainTransform {
         depth[14] = 0.5;
         multiply(depth, matrix)
     }
+
+    /// [`Self::webgpu_clip`] on a surface that extends `margin` px beyond the viewport
+    /// (`size`, CSS px) on every side: the viewport image lands in its center.
+    #[must_use]
+    pub fn surface_clip(matrix: Mat4, size: [f64; 2], margin: f64) -> Mat4 {
+        let mut matrix = Self::webgpu_clip(matrix);
+        for column in 0..4 {
+            for (axis, extent) in size.into_iter().enumerate() {
+                matrix[column * 4 + axis] *= extent / (extent + 2.0 * margin);
+            }
+        }
+        matrix
+    }
 }
 
 /// A camera frustum: inward planes `[nx, ny, nz, d]` and the corners' bounds.
