@@ -40,7 +40,7 @@ async function renderPolygonParity(
           : route.fulfill({ body: spritePng(), contentType: "image/png" }),
       );
     }
-    const url = new URL("/e2e/fixtures/polygon-parity.html", baseURL ?? "http://127.0.0.1:5181");
+    const url = new URL("/e2e/fixtures/polygon-parity.html", baseURL);
     for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
     await page.goto(url.toString());
 

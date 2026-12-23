@@ -127,6 +127,11 @@ bun run test:browser:update
 
 Review screenshot diffs before committing.
 
+Every browser suite starts its own server and never reuses a running one:
+`bun run test:browser` on port 5181, the hosted Pages suite on 5182 and
+`bun run oracle` on 5191. Set `MAPS_TEST_PORT` to another port from 1 to 65535
+when a default is taken, for example by a second checkout.
+
 ## Model-Based Map View Journeys
 
 `e2e-hosted/engine-state-model.ts` is the single expected-state model for the

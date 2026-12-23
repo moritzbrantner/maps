@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 import { parseNpmPackResult } from "./npm-pack-result.ts";
+import { reservePort } from "./reserve-port.ts";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const rootPackage = JSON.parse(readFileSync(path.join(rootDir, "package.json"), "utf8"));
@@ -51,7 +52,7 @@ try {
         },
         scripts: {
           build: "vite build",
-          preview: "vite preview --host 127.0.0.1 --port 4187 --strictPort",
+          preview: "vite preview --host 127.0.0.1 --strictPort",
         },
       },
       null,
@@ -594,18 +595,20 @@ function roundTiming(value) {
   run("bun", ["install"], tempRoot);
   run("bun", ["run", "build"], tempRoot);
 
-  preview = spawn("bun", ["run", "preview"], {
+  const port = await reservePort();
+  const previewUrl = `http://127.0.0.1:${port}/`;
+  preview = spawn("bun", ["run", "preview", "--port", String(port)], {
     cwd: tempRoot,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  await waitForHttp("http://127.0.0.1:4187/");
+  await waitForHttp(previewUrl);
 
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(String(error)));
-    await page.goto("http://127.0.0.1:4187/");
+    await page.goto(previewUrl);
     const result = await page.evaluate(() => window.mapsWasmEvidence);
 
     if (result.canonicalResults.length !== 5) {
@@ -662,7 +665,7 @@ function roundTiming(value) {
           const match = /\/(maps_wasm(?:_core)?_bg)[^/]*\.wasm(?:\?|$)/.exec(request.url());
           if (match) modules.add(match[1]);
         });
-        await loadingPage.goto("http://127.0.0.1:4187/?map-only");
+        await loadingPage.goto(`${previewUrl}?map-only`);
         await loadingPage.locator('[data-map-runtime="maps"][data-map-ready="true"]').waitFor();
         await loadingPage.waitForFunction(() =>
           /^(wgpu|canvas2d)$/.test(

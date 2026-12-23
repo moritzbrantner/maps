@@ -56,7 +56,7 @@ for (const backend of ["wgpu", "canvas2d"] as const) {
     const browser = await chromium.launch({ args: WEBGPU_SWIFTSHADER_ARGS });
     try {
       const page = await browser.newPage({
-        baseURL: baseURL ?? "http://127.0.0.1:5181",
+        baseURL,
         viewport: { height: 820, width: 1100 },
       });
       await serveTiles(page);
