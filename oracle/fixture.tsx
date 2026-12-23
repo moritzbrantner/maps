@@ -996,6 +996,8 @@ const tilesetLayers = (name: string): MapsTilesetLayers | null =>
                 ? { glyphs: GLYPHS_URL, layers: OVERSCALED_LAYERS }
               : name === "tileset-lines"
               ? { layers: LINE_LAYERS }
+              : name === "terrain-drape"
+              ? { layers: [...FILL_PATTERN_LAYERS, ...LINE_LAYERS] }
               : name === "fill-pattern" || name === "fill-pattern-pitch"
                 ? { layers: FILL_PATTERN_LAYERS }
                 : name === "line-pattern" || name === "line-pattern-pitch"
@@ -1006,14 +1008,17 @@ const tilesetLayers = (name: string): MapsTilesetLayers | null =>
  * The relief style (#324): the raster basemap, a hillshade layer on one Terrarium
  * `raster-dem` source and, with `terrain`, 3D terrain on a second one.
  */
+const DEM_SOURCE = {
+  encoding: "terrarium",
+  maxzoom: 12,
+  tileSize: 256,
+  tiles: [`${TILE_ORIGIN}/dem/{z}/{x}/{y}.png`],
+  type: "raster-dem",
+};
+const TERRAIN = { exaggeration: 1.2, source: "dem-terrain" };
+
 function reliefStyle(terrain: boolean) {
-  const dem = {
-    encoding: "terrarium",
-    maxzoom: 12,
-    tileSize: 256,
-    tiles: [`${TILE_ORIGIN}/dem/{z}/{x}/{y}.png`],
-    type: "raster-dem",
-  };
+  const dem = DEM_SOURCE;
   return {
     layers: [
       { id: "oracle-raster", source: "oracle", type: "raster" },
@@ -1029,7 +1034,7 @@ function reliefStyle(terrain: boolean) {
       ...(terrain ? { "dem-terrain": dem } : {}),
       oracle: rasterSource("geographic"),
     },
-    ...(terrain ? { terrain: { exaggeration: 1.2, source: "dem-terrain" } } : {}),
+    ...(terrain ? { terrain: TERRAIN } : {}),
     version: 8,
   };
 }
@@ -1061,6 +1066,12 @@ function referenceStyle(name: string) {
     case "tileset-lines": {
       const style = vectorStyle();
       style.layers.push(...LINE_LAYERS);
+      return style;
+    }
+    case "terrain-drape": {
+      const style = { ...vectorStyle(), sprite: SPRITE_URL, terrain: TERRAIN };
+      style.layers.push(...FILL_PATTERN_LAYERS, ...LINE_LAYERS);
+      style.sources["dem-terrain"] = DEM_SOURCE;
       return style;
     }
     case "fill-pattern":
@@ -1356,6 +1367,17 @@ function renderScenario(name: string): (context: LayerContext) => ReactNode {
           getFeatureId={clusterFeatureId}
           layerId="comparison-clusters"
           points={comparisonPoints}
+        />
+      );
+    case "terrain-drape":
+      return () => (
+        <GeoJsonLayer
+          featureCollection={HATCHED_AREAS}
+          layerId="draped-areas"
+          polygonFillColor="#7c3aed"
+          polygonFillOpacity={0.3}
+          polygonStrokeColor="#1e3a8a"
+          polygonStrokeWidth={1.5}
         />
       );
     case "fill-pattern":

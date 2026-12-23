@@ -28,6 +28,7 @@ mod style_layer_frames;
     allow(dead_code)
 )]
 mod style_symbols;
+mod terrain_drape;
 mod vector_basemap_layout;
 #[cfg(all(
     target_arch = "wasm32",

@@ -177,6 +177,11 @@ export type MapsFlatRasterRuntime = {
   rotateAbout(deltaBearing: number, x: number, y: number): void;
   /** The style's `sky` as JSON (`{"sky": ...}`), or an empty string for none. */
   setSkyStyle(style: string): void;
+  /**
+   * How far 3D terrain falls and rises around the camera center, as `[min, max]` meters, or
+   * empty for flat ground: it decides which tiles are in view and at which zoom.
+   */
+  setGroundRelief?(range: Float64Array): void;
   /** The constant `background-color` as JSON, or an empty string for the surface default. */
   setBackgroundStyle(style: string): void;
   setViewState(viewState: MapViewState): void;
@@ -213,6 +218,7 @@ type MapsFlatRasterWasmRuntime = {
   advanceFlight(elapsedMs: number): boolean;
   cancelFlight(): void;
   setSkyStyle(style: string): void;
+  setGroundRelief(range: Float64Array): void;
   /** The constant `background-color` as JSON, or an empty string for the surface default. */
   setBackgroundStyle(style: string): void;
   free?: () => void;
@@ -310,6 +316,10 @@ export async function loadMapsFlatRasterRuntime(
     setBackgroundStyle(style) {
       assertLive(disposed);
       runtime.setBackgroundStyle(style);
+    },
+    setGroundRelief(range) {
+      assertLive(disposed);
+      runtime.setGroundRelief(range);
     },
     setSkyStyle(style) {
       assertLive(disposed);

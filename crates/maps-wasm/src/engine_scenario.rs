@@ -1,6 +1,6 @@
 use maps_core::{
     BoundedFlatRasterRuntime as CoreBoundedFlatRasterRuntime, EngineImplementationIdentity,
-    FlatRasterRuntime as CoreFlatRasterRuntime, FlatRasterRuntimeLimits,
+    FlatRasterRuntime as CoreFlatRasterRuntime, FlatRasterRuntimeLimits, GroundRelief,
     MapBounds as CoreMapBounds, MapCamera, RasterFramePlan, RasterSourceSpec, ScreenCoordinate,
     TileId, ViewportSize, execute_engine_scenario, geographic_line_pieces,
 };
@@ -532,6 +532,16 @@ impl MapsFlatRasterRuntime {
         self.inner
             .set_sky_style(style)
             .map_err(|error| JsValue::from_str(&error))
+    }
+
+    /// How far 3D terrain falls and rises around the camera center, as `[min, max]` in meters;
+    /// empty for flat ground.
+    #[wasm_bindgen(js_name = setGroundRelief)]
+    pub fn set_ground_relief(&mut self, range: &[f64]) {
+        self.inner.set_ground_relief(match *range {
+            [min, max] => Some(GroundRelief { min, max }),
+            _ => None,
+        });
     }
 
     /// The constant `background-color` as JSON; an empty string is the surface default.

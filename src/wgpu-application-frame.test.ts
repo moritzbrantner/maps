@@ -781,6 +781,16 @@ describe("retained application runs (#195)", () => {
     expect(runs([line("l"), marker("m")])?.map(isMapsRetainedRunPitchSafe)).toEqual([false]);
   });
 
+  test("retains every shape draped on terrain, with circles in groups of their own (#352)", () => {
+    const primitives = [circle("a"), line("l"), marker("m"), circle("b")];
+    const result = createMapsRetainedApplicationRuns(
+      { kind: "vector", primitives },
+      {},
+      { draped: true },
+    );
+    expect(result?.map((run) => run.kind)).toEqual(["points", "polygons", "points"]);
+  });
+
   test("keeps frames that still need screen work on the projected path", () => {
     expect(runs([])).toBeNull();
     expect(runs([line("degenerate", [[1, 1], [1, 1]])])).toBeNull();

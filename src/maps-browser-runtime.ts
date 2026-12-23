@@ -134,7 +134,7 @@ type MapsRetainedPointTransport = {
   runs: (
     frame: MapVectorRenderFrame<unknown>,
     interaction: MapScreenInteractionState,
-    options: { pitched: boolean },
+    options: { draped: boolean; pitched: boolean },
   ) => MapsRetainedApplicationRun[] | null;
   /** Whether a retained group draws as the projected path does under a pitched camera. */
   pitchSafe: (run: MapsRetainedApplicationRun) => boolean;
@@ -1720,10 +1720,13 @@ function createFrameSynchronizer({
   const reliefFailures = new Set<string>();
   let reliefStyle: string | null = null;
   let reliefStyleBackend: ReliefBackend | null = null;
+  /** Whether the relief style lifts the ground (`terrain`). */
+  let reliefTerrain = false;
   /** An upload not yet rendered: the next frame may want more tiles. */
   let reliefDirty = false;
   function configureRelief() {
     const style = relief()?.style ?? "";
+    reliefTerrain = style !== "" && Boolean((JSON.parse(style) as { terrain?: unknown }).terrain);
     const current = reliefBackend();
     if (!current?.setReliefStyle) {
       // Not drawn until the fallback's relief has loaded.
@@ -1747,6 +1750,18 @@ function createFrameSynchronizer({
     reliefDirty = style !== "";
   }
   configureRelief();
+
+  /** `"min,max"` meters of the terrain the tile cover is planned for; empty for flat ground. */
+  let groundRelief = "";
+  /** Plans tiles for the terrain just drawn, or for flat ground again without it (#352). */
+  function syncGroundRelief(current: MapsWgpuBaseMapRenderer | null) {
+    const range = (reliefTerrain && current?.groundRelief?.()) || new Float64Array();
+    const key = range.join();
+    if (key === groundRelief) return;
+    groundRelief = key;
+    runtime.setGroundRelief?.(range);
+    requestSync();
+  }
 
   /** Fetches the relief tiles the last frame asked for. */
   function syncRelief(current: ReliefBackend) {
@@ -2206,6 +2221,7 @@ function createFrameSynchronizer({
           viewportClip,
         );
         if (relief()) syncRelief(currentRenderer);
+        syncGroundRelief(currentRenderer);
         if (tilesetLayers()) syncStyleRelayout(currentRenderer);
         stats.lastRenderMs = performance.now() - started;
         recordFrameStats(currentRenderer);
@@ -2232,6 +2248,7 @@ function createFrameSynchronizer({
     frameStats = null;
     const started = performance.now();
     configureRelief();
+    syncGroundRelief(null);
     let shading = false;
     const drawnTiles = drawCanvasFrame(
       fallbackCanvas,
@@ -2342,8 +2359,12 @@ function createFrameSynchronizer({
   // agreement. Retained points and lines stay under pitch (#387; see
   // `isMapsRetainedRunPitchSafe`). An inactive retained group makes the overlay redraw,
   // which re-projects.
-  function cameraPitched() {
-    return (lastFrame?.camera.pitch ?? 0) !== 0;
+  // On 3D terrain (#352) they draw into tile targets, seen from straight above at every pitch.
+  function projectsShapes() {
+    return !drapesOnTerrain() && (lastFrame?.camera.pitch ?? 0) !== 0;
+  }
+  function drapesOnTerrain() {
+    return reliefTerrain && renderer() !== null;
   }
 
   function isEmptyApplicationFrame(frame: MapsWgpuApplicationFrame | null) {
@@ -2381,7 +2402,7 @@ function createFrameSynchronizer({
     if (!currentRenderer || !retainedPointTransport) return false;
 
     // A pitched camera returns retained shapes other than lines to the projected path.
-    if (hasPitchUnsafeRetainedGroups() && cameraPitched()) releaseRetainedPoints();
+    if (hasPitchUnsafeRetainedGroups() && projectsShapes()) releaseRetainedPoints();
     const current = retainedPoints;
     const unchanged =
       current !== null &&
@@ -2392,7 +2413,10 @@ function createFrameSynchronizer({
       sameIdSet(current.selected, interaction.selectedPrimitiveIds);
     if (!unchanged) {
       const transport = retainedPointTransport;
-      const runs = transport.runs(frame, interaction, { pitched: cameraPitched() });
+      const runs = transport.runs(frame, interaction, {
+        draped: drapesOnTerrain(),
+        pitched: projectsShapes(),
+      });
       // Groups still retained on this renderer from the previous runs. A group of the same
       // kind is kept: unchanged groups are not touched and groups of the same size are
       // updated in place, so one changed feature uploads one point or shape (#189).
@@ -2773,7 +2797,7 @@ function createFrameSynchronizer({
     retainedApplicationPointsActive: () =>
       retainedPoints !== null &&
       retainedPoints.renderer === renderer() &&
-      !(hasPitchUnsafeRetainedGroups() && cameraPitched()),
+      !(hasPitchUnsafeRetainedGroups() && projectsShapes()),
     syncFrame,
   };
 }

@@ -21,7 +21,9 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use crate::retained_frame::{FRAME_UNIFORM_SIZE, LocalFrame, pack_frame_uniforms};
+use crate::retained_frame::{
+    FRAME_UNIFORM_SIZE, LocalFrame, pack_frame_uniforms, pack_viewed_frame_uniforms,
+};
 
 const INITIAL_FRAME_CAPACITY: u64 = 16;
 
@@ -188,7 +190,24 @@ impl FrameUniforms {
             self.stride,
             &mut self.scratch,
         );
-        let count = offsets.len() as u64;
+        self.upload(device, queue, offsets.len());
+        offsets
+    }
+
+    /// [`Self::write`] for frames that each have a view and a surface of their own.
+    pub(crate) fn write_viewed<K>(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frames: impl IntoIterator<Item = (K, LocalFrame, [f32; 16], [f32; 4])>,
+    ) -> Vec<(K, u32)> {
+        let offsets = pack_viewed_frame_uniforms(frames, self.stride, &mut self.scratch);
+        self.upload(device, queue, offsets.len());
+        offsets
+    }
+
+    fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, count: usize) {
+        let count = count as u64;
         if count > self.capacity {
             let capacity = count.next_power_of_two();
             self.buffer = create_frame_uniform_buffer(device, capacity * self.stride);
@@ -198,7 +217,6 @@ impl FrameUniforms {
         if !self.scratch.is_empty() {
             queue.write_buffer(&self.buffer, 0, &self.scratch);
         }
-        offsets
     }
 }
 

@@ -667,6 +667,17 @@ export const scenarios: Scenario[] = [
     size: MAP_SIZE,
     steps: [],
   },
+  {
+    basemap: "vector",
+    camera: { bearing: 20, center: [8.4, 46.75], pitch: 55, zoom: 8.4 },
+    capability:
+      "layers draped on 3D terrain: vector basemap, tileset lines with dashes, patterned tileset fills and GeoJSON polygons",
+    knownGaps: [FRAME_TIME_GAP],
+    name: "terrain-drape",
+    origin: "Draped layers on terrain (#352), after raster and hillshade on terrain (#324)",
+    size: MAP_SIZE,
+    steps: [],
+  },
 ];
 
 // The Canvas2D lane (#346) records each scenario's Canvas gaps here, owned by #470. Tileset
@@ -698,6 +709,7 @@ const canvasLanes: Record<string, CanvasLane> = {
   // Shaded pixels are resampled in 8 bits: nearly all are within one step.
   hillshade: canvasAntialiasing(0.021, 0.05),
   "hillshade-terrain": { knownGaps: [CANVAS_TERRAIN] },
+  "terrain-drape": { knownGaps: [CANVAS_TERRAIN] },
   labels: canvasAntialiasing(0.033, 0.16),
   "line-dash-caps-joins": canvasAntialiasing(0.012, 0.15),
   // The patterns are in phase; their texels are resampled along the line by Canvas's filter.
