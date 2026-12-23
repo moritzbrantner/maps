@@ -1,3 +1,4 @@
+// @requires fog_color.wgsl
 // MapLibre's fog over flat ground, after `fog_color.wgsl`. Without roll the fog depth is linear
 // in the screen height: 0 at the viewport center, 1 at the far plane, where the ground ends.
 // Fragment coordinates run down from the surface top.

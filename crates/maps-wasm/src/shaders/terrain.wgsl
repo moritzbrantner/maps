@@ -1,3 +1,4 @@
+// @requires fog_color.wgsl
 // MapLibre GL JS 6.15 `terrain.{vertex,fragment}.glsl` and the prelude's `get_elevation`
 // (#324): a terrain tile mesh lifted by its DEM tile and textured with the tile's render
 // target. Fog follows `fog_color.wgsl`: MapLibre blends it over the terrain in a pass of its own;
