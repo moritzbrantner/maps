@@ -66,6 +66,32 @@ impl Coverage<'_> {
 }
 
 impl ReliefPlanner {
+    /// The viewport point (CSS px) of a Mercator point on the ground of the last planned frame,
+    /// in the world copy nearest to the camera, with its elevation sampled by a tile of zoom
+    /// `z`. `None` without terrain or behind the camera.
+    #[must_use]
+    pub fn project_on_ground(&self, [x, y]: [f64; 2], z: u8) -> Option<[f64; 2]> {
+        let elevation = self.elevation_at([x, y], z)?;
+        let (transform, _) = self.drawn.as_ref()?;
+        let [center, ..] = transform.center_mercator();
+        let x = x + (center - x).round();
+        let [clip_x, clip_y, _, w] = project(
+            transform.view_projection,
+            [
+                x * transform.world_size,
+                y * transform.world_size,
+                elevation,
+            ],
+        );
+        let camera = transform.camera;
+        (w > 0.0).then(|| {
+            [
+                (clip_x / w + 1.0) / 2.0 * camera.width,
+                (1.0 - clip_y / w) / 2.0 * camera.height,
+            ]
+        })
+    }
+
     /// The first point where the ray through a viewport point (CSS px) enters the terrain of
     /// the last planned frame from above; `None` without terrain or when it meets none.
     #[must_use]
@@ -240,6 +266,12 @@ mod tests {
         let (transform, _) = planner.drawn.as_ref().unwrap();
         for pointer in [[100.0, 400.0], [650.0, 300.0], [360.0, 150.0]] {
             let hit = planner.raycast(pointer).unwrap();
+            // Another world copy of the point is drawn at the nearest one.
+            let [x, y] = hit.mercator;
+            let ground = planner.project_on_ground([x + 1.0, y], 11).unwrap();
+            for (actual, expected) in ground.iter().zip(pointer) {
+                assert!((actual - expected).abs() < 0.5, "{ground:?} != {pointer:?}");
+            }
             let [x, y] = hit.mercator.map(|value| value * transform.world_size);
             let [cx, cy, _, w] = project(transform.view_projection, [x, y, hit.elevation]);
             let screen = [(cx / w + 1.0) / 2.0 * 720.0, (1.0 - cy / w) / 2.0 * 480.0];

@@ -211,6 +211,10 @@ export type MapsWgpuBaseMapRenderer = {
   reliefRequests?(): string[];
   /** For `setGroundRelief`: how the last frame's terrain rises; empty without terrain. */
   groundRelief?(): Float64Array;
+  /** Where a viewport point (CSS px) meets the last frame's 3D terrain; `null` if nowhere. */
+  unprojectOnTerrain?(x: number, y: number): [longitude: number, latitude: number] | null;
+  /** Viewport points of packed `longitude, latitude` pairs on the last frame's 3D terrain. */
+  projectOnTerrain?(coordinates: Float64Array): Float64Array;
   /** A decoded `raster-dem` tile: `size × size` straight RGBA. */
   uploadDemTile?(source: string, tile: MapsRasterTileId, size: number, rgba: Uint8Array): void;
   /** A tile of the style raster that terrain tiles draw. */
@@ -317,6 +321,8 @@ type MapsWgpuBaseMapWasmRenderer = {
   ): void;
   reliefRequests(): string[];
   groundRelief(): Float64Array;
+  unprojectOnTerrain(x: number, y: number): Float64Array;
+  projectOnTerrain(coordinates: Float64Array): Float64Array;
   uploadDemTile(
     source: string,
     z: number,
@@ -655,6 +661,15 @@ export async function loadMapsWgpuBaseMapRenderer(
           camera.width,
           camera.height,
         );
+      },
+      unprojectOnTerrain(x, y) {
+        assertLive(disposed);
+        const [longitude, latitude] = renderer.unprojectOnTerrain(x, y);
+        return longitude === undefined || latitude === undefined ? null : [longitude, latitude];
+      },
+      projectOnTerrain(coordinates) {
+        assertLive(disposed);
+        return renderer.projectOnTerrain(coordinates);
       },
       groundRelief() {
         assertLive(disposed);

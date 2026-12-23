@@ -1347,6 +1347,22 @@ impl MapsWgpuBaseMapRenderer {
         self.relief.is_active()
     }
 
+    /// The viewport points (CSS px, `x, y` pairs) of `longitude, latitude` pairs on the 3D
+    /// terrain of the last frame; NaN behind the camera and without terrain.
+    #[wasm_bindgen(js_name = projectOnTerrain)]
+    pub fn project_on_terrain(&self, coordinates: &[f64]) -> Vec<f64> {
+        coordinates
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|&[longitude, latitude]| {
+                self.relief
+                    .project(longitude, latitude)
+                    .unwrap_or([f64::NAN; 2])
+            })
+            .collect()
+    }
+
     /// The `[longitude, latitude]` where a viewport point (CSS px) meets the 3D terrain of the
     /// last frame; empty without terrain, or when the point shows none.
     #[wasm_bindgen(js_name = unprojectOnTerrain)]
