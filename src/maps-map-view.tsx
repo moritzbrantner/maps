@@ -479,8 +479,8 @@ export function MapsMapView({
     [],
   );
 
-  const canvasPatternImages = useCallback(
-    () => runtimeControllerRef.current?.getCanvasPatternImages?.() ?? null,
+  const canvasPatternSource = useCallback(
+    () => runtimeControllerRef.current?.getCanvasPatternSource?.() ?? null,
     [],
   );
 
@@ -1041,7 +1041,7 @@ export function MapsMapView({
           mapPlaneScale={mapPlaneScale}
           project={projectCoordinate}
           renderApplicationFrame={renderApplicationFrame}
-          canvasPatternImages={canvasPatternImages}
+          canvasPatternSource={canvasPatternSource}
           retainedPoints={retainedPoints}
           retireFeatureOverlays={retireFeatureOverlays}
           surface={surface}

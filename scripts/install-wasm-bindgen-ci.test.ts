@@ -68,22 +68,25 @@ test("parallel Git installation remains required and independent of prepared art
 });
 
 
-test("browser consumers stage all receipt-covered locked dependency outputs", () => {
+test("browser consumers stage the source-built timeline and use frozen editor distributions", () => {
   const ci = read(".github/workflows/ci.yml");
   const producer = ci.split("  build-package:\n")[1]?.split("  wasm-package-validation:\n")[0];
   assert.ok(producer);
-  assert.match(producer, /ci-browser-dependencies/);
-  for (const dependency of ["ui", "timeline-editor", "editor-core"]) {
-    assert.ok(producer.includes(`ci-browser-dependencies/${dependency}`));
-  }
-  for (const [job, next] of [["browser-smoke", "runtime-evidence"], ["browser-validation", "dependency-audit"]]) {
+  assert.match(producer, /ci-browser-dependencies\/timeline-editor/);
+  assert.doesNotMatch(ci, /ci-browser-dependencies\/(ui|editor-core)/);
+  for (const [job, next] of [
+    ["browser-smoke", "runtime-evidence"],
+    ["browser-validation", "oracle"],
+    ["oracle", "tileset-qa"],
+  ]) {
     const consumer = ci.split(`  ${job}:\n`)[1]?.split(`  ${next}:\n`)[0];
     assert.ok(consumer);
-    assert.match(consumer, /install_command: bun install --frozen-lockfile --ignore-scripts/);
-    assert.match(consumer, /prebuilt_artifact_digest:/);
-    assert.match(consumer, /prebuilt_identity_digest:/);
-    for (const dependency of ["ui", "timeline-editor", "editor-core"]) {
-      assert.ok(consumer.includes(`.artifacts/maps-browser-package/ci-browser-dependencies/${dependency}`));
+    assert.match(consumer, /bun install --frozen-lockfile --ignore-scripts/);
+    const prefix = job === "oracle" ? "" : "prebuilt_";
+    for (const digest of ["artifact_digest", "identity_digest"]) {
+      assert.ok(consumer.includes(`${prefix}${digest}: \${{ needs.build-package.outputs.${digest} }}`));
     }
+    assert.match(consumer, /bun scripts\/verify-editor-distribution.ts/);
+    assert.ok(consumer.includes(".artifacts/maps-browser-package/ci-browser-dependencies/timeline-editor"));
   }
 });

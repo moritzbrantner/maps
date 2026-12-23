@@ -4,12 +4,13 @@ target:
   type: command
   program: bun
   args:
-    - ./scripts/profile-mixed-layer-runtime.mjs
+    - ./scripts/run-browser-journey.mjs
+    - ./scripts/profile-mixed-layer-journey.ts
   working_directory: ..
   inherit_env:
     - HOME
-    - MAPS_MIXED_LAYER_OBSERVATIONS
-    - MAPS_MIXED_LAYER_SITE
+    - MAPS_JOURNEY_OBSERVATIONS
+    - MAPS_JOURNEY_SITE
     - MAPS_RUNTIME_PROFILE_IMPLEMENTATION
     - PLAYWRIGHT_BROWSERS_PATH
     - TMPDIR

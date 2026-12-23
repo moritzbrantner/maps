@@ -59,15 +59,6 @@ run("bun", ["run", "verify:engine-temporal-evidence"], {
   label: "temporal playback journey trace, work contract and frame observations",
 });
 
-run("bun", ["run", "verify:engine-camera-transition-evidence"], {
-  cwd: rootDir,
-  env: {
-    ...process.env,
-    MAPS_CAMERA_TRANSITION_EVIDENCE_DIR: path.join(evidenceRoot, "camera-transition"),
-  },
-  label: "camera transition journey trace, per-frame work contract and flight observations",
-});
-
 const score = run(runtimeProfiler, [
   "score",
   "--reference",
@@ -124,6 +115,21 @@ if (evaluation.status !== 0) {
     `Moonlight returned ${evaluation.status} despite a passed evaluation: ${evaluation.stderr}`,
   );
 }
+
+// Last, so an inconclusive or failed verdict (#433) still leaves the evidence above captured.
+const cameraTransition = run(
+  "bun",
+  ["run", "verify:engine-camera-transition-evidence", "--", "--reference", "maplibre"],
+  {
+    cwd: rootDir,
+    env: {
+      ...process.env,
+      MAPS_CAMERA_TRANSITION_EVIDENCE_DIR: path.join(evidenceRoot, "camera-transition"),
+    },
+    label: "camera transition journey: work contract and MapLibre flyTo comparison",
+  },
+);
+process.stdout.write(cameraTransition.stdout);
 
 process.stdout.write(
   `${JSON.stringify({

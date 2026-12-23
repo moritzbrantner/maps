@@ -73,7 +73,8 @@ pub use flat_runtime::{
 };
 use geo_core::{BBox, Coordinate};
 pub use geojson_vt::{
-    GEOJSON_VT_EXTENT, GEOJSON_VT_MAX_ZOOM, GEOJSON_VT_TOLERANCE, SimplifiedLine, TileLinePiece,
+    GEOJSON_VT_EXTENT, GEOJSON_VT_MAX_ZOOM, GEOJSON_VT_TOLERANCE, GeographicLinePiece,
+    SimplifiedLine, TileLinePiece, geographic_line_pieces,
 };
 pub use line_atlas::{DashEntry, LINE_ATLAS_HEIGHT, LINE_ATLAS_WIDTH, LineAtlas};
 pub use line_mesh::{LineCap, LineJoin, LineLayout, LineMesh, LineMeshVertex};

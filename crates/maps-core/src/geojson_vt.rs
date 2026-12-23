@@ -9,6 +9,8 @@
 //!
 //! Coordinates here are Web Mercator world units (`[0, 1]`, +y south), as geojson-vt uses.
 
+use crate::engine::project_web_mercator;
+
 /// MapLibre's vector tile extent (`EXTENT`).
 pub const GEOJSON_VT_EXTENT: f64 = 8192.0;
 /// MapLibre's GeoJSON source default `maxzoom`, which it passes to geojson-vt.
@@ -151,6 +153,79 @@ impl SimplifiedLine {
     }
 }
 
+/// A [`TileLinePiece`] back on the map, for a renderer that projects geographic points itself
+/// (the Canvas fallback, #470).
+#[derive(Clone, Debug, PartialEq)]
+pub struct GeographicLinePiece {
+    /// The tile this piece draws inside: west, south, east, north in degrees.
+    pub bounds: [f64; 4],
+    /// Longitude, latitude and the distance along the piece in CSS px at the tile zoom, which
+    /// starts at zero in every piece as MapLibre's pattern distances do.
+    pub points: Vec<[f64; 3]>,
+}
+
+/// The pieces MapLibre draws a patterned GeoJSON line in at `tile_zoom` (the floored camera
+/// zoom). Longitudes are in the world copy of `[-180, 180)`; `None` for non-finite input.
+#[must_use]
+pub fn geographic_line_pieces(
+    coordinates: &[[f64; 2]],
+    tile_zoom: u8,
+) -> Option<Vec<GeographicLinePiece>> {
+    let world = coordinates
+        .iter()
+        .map(|&[longitude, latitude]| {
+            project_web_mercator(longitude, latitude).map(|point| [point.x, point.y])
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let source_zoom = tile_zoom.min(GEOJSON_VT_MAX_ZOOM);
+    let tiles = f64::from(source_zoom).exp2();
+    // Above the source maxzoom its tiles are overscaled; 8192 units span 512 px at their zoom.
+    let px_per_unit = f64::from(tile_zoom - source_zoom).exp2() * 512.0 / GEOJSON_VT_EXTENT;
+    // Not `unproject_web_mercator`: the buffer reaches past the world's edge without wrapping.
+    let longitude = |x: f64| x / tiles * 360.0 - 180.0;
+    let latitude = |y: f64| {
+        (std::f64::consts::PI * (1.0 - 2.0 * y / tiles))
+            .sinh()
+            .atan()
+            .to_degrees()
+    };
+    Some(
+        SimplifiedLine::new(world)
+            .tile_pieces(source_zoom)
+            .into_iter()
+            .map(|piece| {
+                let (x, y) = (f64::from(piece.x), f64::from(piece.y));
+                let mut distance = 0.0;
+                let mut previous: Option<[f64; 2]> = None;
+                let points = piece
+                    .points
+                    .iter()
+                    .map(|&point| {
+                        if let Some([px, py]) = previous {
+                            distance += (point[0] - px).hypot(point[1] - py) * px_per_unit;
+                        }
+                        previous = Some(point);
+                        [
+                            longitude(x + point[0] / GEOJSON_VT_EXTENT),
+                            latitude(y + point[1] / GEOJSON_VT_EXTENT),
+                            distance,
+                        ]
+                    })
+                    .collect();
+                GeographicLinePiece {
+                    bounds: [
+                        longitude(x),
+                        latitude(y + 1.0),
+                        longitude(x + 1.0),
+                        latitude(y),
+                    ],
+                    points,
+                }
+            })
+            .collect(),
+    )
+}
+
 /// geojson-vt's `clipLine` for an open line between `start` and `end` on `axis`: the parts
 /// inside, with cut points of importance 1.
 fn clip_line(line: &[[f64; 3]], start: f64, end: f64, axis: usize) -> Vec<Vec<[f64; 3]>> {
@@ -291,6 +366,38 @@ mod tests {
             assert_eq!((y * grid).fract(), 0.0);
         }
         assert_eq!(line.at_zoom(20).len(), points.len());
+    }
+
+    #[test]
+    fn geographic_pieces_restart_the_distance_in_every_tile() {
+        // One z4 tile is 22.5 degrees wide; the line crosses two of them, clear of the buffers.
+        let pieces = geographic_line_pieces(&[[8.0, 10.0], [38.0, 10.0]], 4).unwrap();
+        assert_eq!(pieces.len(), 2);
+        for (piece, west) in pieces.iter().zip([0.0, 22.5]) {
+            assert!((piece.bounds[0] - west).abs() < 1e-9);
+            assert!((piece.bounds[2] - west - 22.5).abs() < 1e-9);
+            assert_eq!(piece.points[0][2], 0.0);
+            let (first, last) = (piece.points[0], piece.points[piece.points.len() - 1]);
+            let px = (last[0] - first[0]) / 22.5 * 512.0;
+            assert!((last[2] - px).abs() < 0.1, "{} px, not {px}", last[2]);
+        }
+        // The second piece starts at its tile's buffer, 128 px before the tile.
+        assert!((pieces[1].points[0][0] - (22.5 - 22.5 / 4.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn geographic_pieces_overscale_past_the_source_maxzoom_and_reject_invalid_input() {
+        let line = [[10.0, 50.0], [10.0005, 50.0]];
+        let length = |zoom| {
+            let pieces = geographic_line_pieces(&line, zoom).unwrap();
+            pieces[0].points.last().unwrap()[2]
+        };
+        assert!((length(20) / length(18) - 4.0).abs() < 1e-9);
+        assert_eq!(
+            geographic_line_pieces(&[[f64::NAN, 0.0], [1.0, 1.0]], 3),
+            None
+        );
+        assert_eq!(geographic_line_pieces(&[[1.0, 1.0]], 3), Some(Vec::new()));
     }
 
     #[test]

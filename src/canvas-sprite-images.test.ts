@@ -55,6 +55,18 @@ describe("Canvas sprite images (#350)", () => {
     expect(Array.from(pixels.data)).toEqual([16, 17, 18, 19, 20, 21, 22, 23]);
     expect(images("hatch")).toBe(hatch);
     expect(contexts).toHaveLength(1);
+
+    // The line source wraps one texel around the 2 x 1 image, cut once on first use.
+    expect(hatch.lineSource).toBe(hatch.lineSource);
+    expect(contexts).toHaveLength(2);
+    const padded = contexts[1]!.putImageData.mock.calls[0]![0] as TestImageData;
+    expect([padded.width, padded.height]).toEqual([4, 3]);
+    const row = [20, 16, 20, 16];
+    expect(Array.from(padded.data).filter((_, index) => index % 4 === 0)).toEqual([
+      ...row,
+      ...row,
+      ...row,
+    ]);
   });
 
   it("marks SDF images and rejects missing and out-of-sheet ones", () => {

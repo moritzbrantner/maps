@@ -37,7 +37,7 @@ import {
   type CanvasMapScene,
   type MapScreenPoint,
 } from "./canvas-map-renderer";
-import type { CanvasMapPatternImages } from "./canvas-sprite-images";
+import type { CanvasMapPatternSource } from "./canvas-sprite-images";
 import { ClusterLayer, type ClusterLayerProps } from "./cluster-layer";
 import { FlowLayer, type FlowLayerProps } from "./flow-layer";
 import {
@@ -165,8 +165,8 @@ type MapsOverlayLayersProps = {
    */
   mapPlaneScale?: (x: number, y: number) => MapScreenMapPlaneScale | null;
   project: MapsProjectCoordinate;
-  /** The style sprite's images for Canvas patterns (#350), `null` until decoded. */
-  canvasPatternImages?: () => CanvasMapPatternImages | null;
+  /** What Canvas patterns are drawn from (#350), `null` until the sprite is decoded. */
+  canvasPatternSource?: () => CanvasMapPatternSource | null;
   renderApplicationFrame?: (
     frame: CanvasMapScene<unknown>,
     interaction: MapScreenInteractionState,
@@ -297,7 +297,7 @@ type InternalPick = {
 export const MapsOverlayLayers = forwardRef<MapsOverlayLayersController, MapsOverlayLayersProps>(
   function MapsOverlayLayers(
     {
-      canvasPatternImages,
+      canvasPatternSource,
       children,
       getViewport,
       mapPlaneScale,
@@ -316,7 +316,7 @@ export const MapsOverlayLayers = forwardRef<MapsOverlayLayersController, MapsOve
       motionAnchors: OverlayMotionAnchors | null;
       scene: CanvasMapScene<unknown>;
       snapshot: MapsOverlaySnapshot;
-      patternImages: CanvasMapPatternImages | null;
+      patternSource: CanvasMapPatternSource | null;
       renderer: MapsOverlayLayersProps["renderApplicationFrame"];
       ratio: number;
     } | null>(null);
@@ -860,12 +860,12 @@ export const MapsOverlayLayers = forwardRef<MapsOverlayLayersController, MapsOve
 
         // Sprite images for Canvas `fill-pattern` and `line-pattern` (#350); their arrival
         // redraws, so they are part of what the retained pixels show.
-        const patternImages = canvasPatternImages?.() ?? null;
+        const patternSource = canvasPatternSource?.() ?? null;
         const drawOptions: CanvasMapDrawOptions =
-          patternImages && viewportQuery
+          patternSource && viewportQuery
             ? {
                 ...interaction,
-                patterns: { images: patternImages, project, zoom: viewportQuery.zoom },
+                patterns: { ...patternSource, project, zoom: viewportQuery.zoom },
               }
             : interaction;
         const hasRaster = snapshot.renderSteps.some((step) => step.kind === "raster");
@@ -878,7 +878,7 @@ export const MapsOverlayLayers = forwardRef<MapsOverlayLayersController, MapsOve
           !hadRaster &&
           previous &&
           previous.renderer === renderApplicationFrame &&
-          previous.patternImages === patternImages &&
+          previous.patternSource === patternSource &&
           previous.ratio === ratio &&
           sameScreenFrame(previous.scene, scene) &&
           sameIds(previous.snapshot.hoveredPrimitiveIds, snapshot.hoveredPrimitiveIds) &&
@@ -890,7 +890,7 @@ export const MapsOverlayLayers = forwardRef<MapsOverlayLayersController, MapsOve
         }
         lastDrawRef.current = {
           motionAnchors: null,
-          patternImages,
+          patternSource,
           scene,
           snapshot,
           renderer: renderApplicationFrame,

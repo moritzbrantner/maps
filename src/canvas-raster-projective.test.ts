@@ -5,7 +5,9 @@ import type {
   MapsRasterTilePlacement,
 } from "./flat-runtime-wasm";
 import {
+  alignRasterPlacement,
   buildCanvasRasterTriangles,
+  projectAffineTile,
   projectRasterLocalPoint,
 } from "./canvas-raster-projective";
 
@@ -92,6 +94,20 @@ describe("Canvas raster canonical camera consumption", () => {
     expect(triangles.every((triangle) => triangle.every((vertex) => Number.isFinite(vertex.x)))).toBe(
       true,
     );
+  });
+
+  test("moves a tile onto the pixel grid by the camera's raster alignment", () => {
+    const viewport = { height: 100, width: 200 };
+    const corner = (placement: MapsRasterTilePlacement) =>
+      projectAffineTile(placement, IDENTITY_CAMERA, viewport)!.topLeft;
+    const aligned = alignRasterPlacement(PLACEMENT, {
+      ...IDENTITY_CAMERA,
+      rasterAlignment: [0.005, -0.01],
+    });
+    // +x east and +y north on the local plane, over a clip space 2 units wide and high.
+    expect(corner(aligned).x - corner(PLACEMENT).x).toBeCloseTo(0.5, 9);
+    expect(corner(aligned).y - corner(PLACEMENT).y).toBeCloseTo(0.5, 9);
+    expect(alignRasterPlacement(PLACEMENT, IDENTITY_CAMERA)).toBe(PLACEMENT);
   });
 
   test("fails closed for geometry behind the homogeneous camera", () => {
