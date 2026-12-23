@@ -45,9 +45,10 @@
   are draped over the ground as in MapLibre; they used to lie on a flat plane. While the camera
   zooms, draped lines keep their width until it rests. Terrain also picks its tiles as MapLibre
   does, at several zooms and with raised ground in view. Circles, icons and labels of
-  `tilesetLayers` stand on the ground, are placed there and are picked where they are drawn.
-  Application points, projected and Canvas layers stay on the flat plane, and terrain does not
-  hide symbols behind it yet.
+  `tilesetLayers` and application points with their labels stand on the ground. Hover, click and
+  context menu find what is drawn under the pointer and report the location on the terrain.
+  Projected and Canvas layers stay on the flat plane, and terrain does not hide symbols behind
+  it yet.
 - A loaded vector tile replaces its parent (#352). After zooming in across a tile zoom the
   parent stayed underneath, so edges came out heavier and dashes overlapped.
 - `flatRuntime="maps"` follows MapLibre 6.23 (#533), which the package now uses. A style's
