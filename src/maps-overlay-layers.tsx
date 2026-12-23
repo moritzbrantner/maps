@@ -98,6 +98,7 @@ import {
   type OverlayMotionAnchors,
   type OverlayMotionMatrix,
 } from "./overlay-motion-transform";
+import type { MapsTerrainSurface } from "./maps-browser-runtime";
 
 export type MapsProjectCoordinate = MapScreenProject;
 
@@ -109,6 +110,16 @@ export type MapsUnprojectCoordinate = (
   y: number,
 ) => [longitude: number, latitude: number] | null;
 
+/** A projection onto 3D terrain; points behind the camera have no place on screen. */
+function projectOnTerrain(ground: MapsTerrainSurface): MapsProjectCoordinate {
+  const project = ((coordinates: readonly [number, number]) => {
+    const [x, y] = ground.projectPacked(Float64Array.from(coordinates));
+    return Number.isFinite(x) && Number.isFinite(y) ? { x: x!, y: y! } : null;
+  }) as MapsProjectCoordinate;
+  project.projectPacked = (coordinates) => ground.projectPacked(coordinates);
+  return project;
+}
+
 export type MapsOverlayPick = {
   featureId: string;
   primitiveId: string;
@@ -117,6 +128,8 @@ export type MapsOverlayPick = {
 export type MapsOverlayLayersController = {
   /** Refresh screen coordinates and picking against the current Rust camera. */
   redraw(): void;
+  /** 3D terrain was drawn for the current camera: labels move onto the ground (#352). */
+  redrawOnTerrain(): void;
   clearHover(): void;
   handleClickAtClientPoint(clientX: number, clientY: number): boolean;
   handleContextMenuAtClientPoint(clientX: number, clientY: number): boolean;
@@ -186,6 +199,8 @@ type MapsOverlayLayersProps = {
     isSelected?: (overlayKey: string) => boolean,
   ) => void;
   surface: MapsOverlayInteractionSurface;
+  /** The 3D terrain of the last frame, `null` on flat ground. */
+  terrain?: () => MapsTerrainSurface | null;
   unproject: MapsUnprojectCoordinate;
 };
 
@@ -307,6 +322,7 @@ export const MapsOverlayLayers = forwardRef<MapsOverlayLayersController, MapsOve
       retainedPoints,
       retireFeatureOverlays,
       surface,
+      terrain,
       unproject,
     },
     ref,
@@ -558,8 +574,14 @@ export const MapsOverlayLayers = forwardRef<MapsOverlayLayersController, MapsOve
       size: { height: number; width: number },
     ) => {
       const labeled = retainedLabeledRef.current;
+      const ground = terrain?.() ?? null;
       const labels = labeled
-        ? retainedLabelProjectorRef.current(labeled, project, size, projectionRevisionRef.current)
+        ? retainedLabelProjectorRef.current(
+            labeled,
+            ground ? projectOnTerrain(ground) : project,
+            size,
+            projectionRevisionRef.current,
+          )
         : null;
       if (labeled) {
         retainedLabelProjectionsRef.current += labeled.primitives.length;
@@ -599,6 +621,19 @@ export const MapsOverlayLayers = forwardRef<MapsOverlayLayersController, MapsOve
     };
 
     /**
+     * On 3D terrain, where the ground under a viewport point lies in the picking scene, which
+     * is projected on the flat map plane (#352). Draped shapes and the points standing on the
+     * ground are then hit where they are drawn. `null` where the pointer meets no ground.
+     */
+    const flatPosition = (
+      ground: MapsTerrainSurface,
+      position: { x: number; y: number },
+    ): { x: number; y: number } | null => {
+      const location = ground.unproject(position.x, position.y);
+      return location && project(location);
+    };
+
+    /**
      * MapLibre's layer-scoped pointer events: every layer with a feature under the pointer
      * gets one pick (its topmost feature). Ordered bottom to top, so the topmost layer's
      * hover, popup and tooltip land last.
@@ -629,7 +664,12 @@ export const MapsOverlayLayers = forwardRef<MapsOverlayLayersController, MapsOve
         ? getUntransformedClientPosition(canvas, clientX, clientY)
         : getClientCanvasPosition(canvas, clientX, clientY);
       // While a motion transform presents the retained scene, hit-test in its coordinates.
-      const scenePosition = matrix ? invertOverlayMotionPoint(matrix, position) : position;
+      const ground = (retainedModeRef.current && terrain?.()) || null;
+      const scenePosition = matrix
+        ? invertOverlayMotionPoint(matrix, position)
+        : ground
+          ? flatPosition(ground, position)
+          : position;
       if (!scenePosition) return [];
       // Under pitch, line widths are measured on the map plane at the pointer (#386). A
       // motion-transformed scene belongs to an earlier camera, so it keeps screen widths.
@@ -674,6 +714,13 @@ export const MapsOverlayLayers = forwardRef<MapsOverlayLayersController, MapsOve
           }
           if (presentMotion()) return;
           drawRef.current?.();
+        },
+        redrawOnTerrain() {
+          const canvas = canvasRef.current;
+          const size = retainedSizeRef.current;
+          if (!retainedModeRef.current || !retainedLabeledRef.current || !canvas || !size) return;
+          projectionRevisionRef.current += 1;
+          drawRetainedLabels(canvas, size);
         },
         clearHover,
         handleClickAtClientPoint(clientX, clientY) {

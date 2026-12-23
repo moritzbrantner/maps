@@ -17,6 +17,8 @@ struct PointInput {
   @location(2) stroke_width: f32,
   @location(3) fill_color: vec4<f32>,
   @location(4) stroke_color: vec4<f32>,
+  // Meters above sea level on 3D terrain, else 0; the frame's matrix takes them as height.
+  @location(5) elevation: f32,
 };
 
 struct VertexOutput {
@@ -42,7 +44,7 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, input: PointInput) -> Verte
   );
   let local = corners[vertex_index];
   var output: VertexOutput;
-  let center = frame.matrix * vec4<f32>(input.offset, 0.0, 1.0);
+  let center = frame.matrix * vec4<f32>(input.offset, input.elevation, 1.0);
   // MapLibre circles: the stroke lies outside the radius.
   let outer = input.radius + input.stroke_width;
   if center.w <= 0.0 || outer <= 0.0 {

@@ -206,4 +206,55 @@ describe("retained Maps overlay geometry", () => {
     mounted.rerender(view(second));
     expect(project).toHaveBeenCalledTimes(20);
   });
+
+  it("picks retained points on 3D terrain where they stand, and moves their labels there (#352)", () => {
+    const fillText = vi.fn();
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue({
+      clearRect() {},
+      fillText,
+      measureText: () => ({ fontBoundingBoxAscent: 11, fontBoundingBoxDescent: 3, width: 40 }),
+      restore() {},
+      save() {},
+      setTransform() {},
+      strokeText() {},
+    } as unknown as CanvasRenderingContext2D);
+    const controller = createRef<MapsOverlayLayersController>();
+    // The ground is 30 px higher on screen than the flat map plane, and ends at y = 20.
+    let raised = true;
+    const terrain = {
+      projectPacked: (coordinates: Float64Array) =>
+        coordinates.map((value, index) => (index % 2 ? value - 30 : value)),
+      unproject: (x: number, y: number): [number, number] | null => (y < 20 ? null : [x, y + 30]),
+    };
+    render(
+      <MapsOverlayLayers
+        ref={controller}
+        project={([x, y]: [number, number]) => ({ x, y })}
+        getViewport={getViewport}
+        unproject={(x, y) => [x, y]}
+        surface={createSurface()}
+        retainedPoints={{ active: () => true, render: () => true }}
+        terrain={() => (raised ? terrain : null)}
+      >
+        <PointLayer
+          getPointLabel={() => "Bern"}
+          points={[{ id: "bern", longitude: 100, latitude: 80 }]}
+        />
+      </MapsOverlayLayers>,
+    );
+    const pick = (x: number, y: number) =>
+      controller.current!.pickAtClientPoint(x, y)?.featureId ?? null;
+    expect(pick(100, 50)).toBe("bern");
+    expect(pick(100, 80)).toBeNull();
+    // No ground under the pointer: nothing to pick, whatever lies there on the map plane.
+    expect(pick(100, 10)).toBeNull();
+
+    fillText.mockClear();
+    act(() => controller.current!.redrawOnTerrain());
+    const onTerrain = fillText.mock.calls.at(-1)![2];
+    raised = false;
+    act(() => controller.current!.redrawOnTerrain());
+    expect(fillText.mock.calls.at(-1)![2] - onTerrain).toBe(30);
+    expect(pick(100, 80)).toBe("bern");
+  });
 });

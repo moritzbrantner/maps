@@ -256,7 +256,10 @@ export function MapsMapView({
     }
     const bounds = root.getBoundingClientRect();
     const position = { x: clientX - bounds.left, y: clientY - bounds.top };
-    return emitInteraction({ type, position, coordinates: runtime.unproject(position.x, position.y) });
+    const coordinates =
+      runtime.terrain?.()?.unproject(position.x, position.y) ??
+      runtime.unproject(position.x, position.y);
+    return emitInteraction({ type, position, coordinates });
   };
   const resolvedMaxZoom = normalizeMapMaxZoom(maxZoom);
 
@@ -472,6 +475,11 @@ export function MapsMapView({
       return runtimeControllerRef.current?.unproject(x, y) ?? null;
     },
     [isReady],
+  );
+
+  const terrainSurface = useCallback(
+    () => runtimeControllerRef.current?.terrain?.() ?? null,
+    [],
   );
 
   const mapPlaneScale = useCallback(
@@ -1005,6 +1013,7 @@ export function MapsMapView({
           mapStyle={resolvedMapStyle}
           maxBounds={maxBounds}
           maxZoom={resolvedMaxZoom}
+          onTerrainFrame={() => overlayControllerRef.current?.redrawOnTerrain()}
           onCameraFrame={() => {
             overlayControllerRef.current?.redraw();
             // Only an active measurement/editing mode is restricted to an unpitched camera;
@@ -1045,6 +1054,7 @@ export function MapsMapView({
           retainedPoints={retainedPoints}
           retireFeatureOverlays={retireFeatureOverlays}
           surface={surface}
+          terrain={terrainSurface}
           unproject={unprojectCoordinate}
         >
           {mapChildren.layers}
