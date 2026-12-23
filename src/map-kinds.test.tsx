@@ -1,4 +1,4 @@
-import { Profiler, StrictMode, useContext } from "react";
+import { Profiler, StrictMode, useContext, useState } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -2093,6 +2093,86 @@ describe("@moritzbrantner/maps additional map kinds", () => {
       expect(engine.addDataset).toHaveBeenCalledTimes(1);
     });
     expect(engine.removeDataset).not.toHaveBeenCalled();
+  });
+
+  describe("a controlled camera on MapLibre", () => {
+    type Camera = import("./map-display").MapViewState;
+    const paris: Camera = { bearing: 0, center: [2.35, 48.86], pitch: 0, zoom: 7 };
+    const berlin: Camera = { bearing: 0, center: [13.4, 52.52], pitch: 0, zoom: 9 };
+    const rome: Camera = { bearing: 0, center: [12.5, 41.9], pitch: 0, zoom: 8 };
+
+    /** A Map View whose camera lives in React state, over a map whose flights take time. */
+    async function mountControlledFlight() {
+      let map: import("maplibre-gl").Map | null = null;
+      let controller: import("./map-display").MapSurfaceController | null = null;
+      let setCamera: (next: Camera) => void = () => undefined;
+      function Controlled() {
+        const [viewState, setViewState] = useState(paris);
+        setCamera = setViewState;
+        return (
+          <MapView
+            fitToData={false}
+            flatRuntime="maplibre"
+            onMapControllerReady={(next) => {
+              controller = next;
+            }}
+            onMapReady={(next) => {
+              map = next;
+            }}
+            onViewStateChange={setViewState}
+            viewState={viewState}
+          />
+        );
+      }
+      render(<Controlled />);
+      await waitFor(() => expect(map && controller).toBeTruthy());
+
+      let flying = false;
+      const flyTo = vi.spyOn(map!, "flyTo").mockImplementation(() => {
+        flying = true;
+        return map!;
+      });
+      (map as unknown as { isMoving(): boolean }).isMoving = () => flying;
+      return {
+        fly: (next: Camera) => act(() => controller!.flyTo(next)),
+        flyTo,
+        jumpTo: vi.spyOn(map!, "jumpTo"),
+        land: () => {
+          flying = false;
+        },
+        setCamera: (next: Camera) => act(() => setCamera(next)),
+      };
+    }
+
+    test("lets an animated flyTo fly although React echoes its target", async () => {
+      const view = await mountControlledFlight();
+      view.fly(berlin);
+
+      expect(view.flyTo).toHaveBeenCalledWith(expect.objectContaining({ center: berlin.center }));
+      expect(view.jumpTo).not.toHaveBeenCalled();
+    });
+
+    test("follows another camera the application sets mid-flight", async () => {
+      const view = await mountControlledFlight();
+      view.fly(berlin);
+      view.setCamera(rome);
+
+      expect(view.jumpTo).toHaveBeenLastCalledWith(
+        expect.objectContaining({ center: rome.center }),
+      );
+    });
+
+    test("follows the application's camera once the flight has ended", async () => {
+      const view = await mountControlledFlight();
+      view.fly(berlin);
+      view.land();
+      view.setCamera(rome);
+      view.setCamera(berlin);
+
+      expect(view.jumpTo).toHaveBeenLastCalledWith(
+        expect.objectContaining({ center: berlin.center }),
+      );
+    });
   });
 
   test("keeps engine layers registered across flat viewport renders", async () => {

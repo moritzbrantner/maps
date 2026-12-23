@@ -429,6 +429,12 @@ export function MapView({
     if (!map || areMapViewStatesEqual(getMapLibreViewState(map), next)) {
       return;
     }
+    // A controlled owner echoes a camera command's target while the map is still moving
+    // there; jumping to it would end the flight (#433).
+    const committed = lastCommittedFlatStateRef.current;
+    if (committed && areMapViewStatesEqual(committed, next) && map.isMoving?.()) {
+      return;
+    }
 
     lastCommittedFlatStateRef.current = next;
     map.jumpTo({
