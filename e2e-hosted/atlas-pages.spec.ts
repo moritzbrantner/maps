@@ -203,7 +203,9 @@ test("an Atlas revisit reuses downloaded tiles until they are cleared", async ({
   ranges.length = 0;
   await page.reload();
   await expectGeographicTiles(page, "maps-liechtenstein");
-  await expect(panel).toContainText(/This visit: [1-9]\d* reused/);
+  // Kept tiles are ready at once; software rendering of their first frames then holds up the
+  // sampler that fills the panel.
+  await expect(panel).toContainText(/This visit: [1-9]\d* reused/, { timeout: 20_000 });
   expect(ranges.length).toBeLessThan(coldRanges);
   await expect.poll(() => mapColors(page), { timeout: 20_000 }).toBeGreaterThan(3);
 

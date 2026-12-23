@@ -8,6 +8,7 @@
 
 mod covering;
 mod dem;
+mod gesture;
 mod raycast;
 mod shade;
 mod style;
@@ -20,6 +21,7 @@ pub use covering::{
     covering_tiles_within,
 };
 pub use dem::{DemData, DemEncoding};
+pub use gesture::GroundedCenter;
 pub use raycast::TerrainHit;
 pub use shade::{
     LOG2_WORLD_WIDTH, MAX_LIGHTS, light_rotation, shade_hillshade_tile, tile_latitudes,
@@ -28,8 +30,8 @@ pub use style::{
     HillshadeLayer, HillshadeLight, HillshadeMethod, ReliefStyle, TerrainSpec, TileSourceSpec,
 };
 pub use transform::{
-    Frustum, Mat4, TILE_EXTENT, TerrainCamera, TerrainTransform, latitude_of_mercator_y, multiply,
-    ortho, scale, translate,
+    Frustum, Mat4, TILE_EXTENT, TerrainCamera, TerrainTransform, circumference_at_latitude,
+    latitude_of_mercator_y, multiply, ortho, scale, translate,
 };
 
 use crate::TileId;
@@ -132,6 +134,10 @@ pub struct ReliefPlanner {
     drawn: Option<(TerrainTransform, Vec<TerrainTilePlan>)>,
     /// Counts the changes of the style and the DEM tiles.
     content: u64,
+    /// A gesture holds the center elevation; see [`Self::hold_elevation`].
+    held: bool,
+    /// Whether `elevation` comes from a DEM tile.
+    elevation_known: bool,
 }
 
 impl ReliefPlanner {
@@ -143,6 +149,9 @@ impl ReliefPlanner {
             if let Some(store) = previous.and_then(|old| self.dems.remove(&old)) {
                 dems.insert(index, store);
             }
+        }
+        if style.terrain != self.style.terrain {
+            self.elevation_known = false;
         }
         if style.terrain.is_none() {
             self.elevation = 0.0;
@@ -431,10 +440,15 @@ impl ReliefPlanner {
                 let (x, y, _, _) = center_tile(tile_zoom);
                 self.min_max(tile_zoom, x, y).map_or(0.0, |(min, _)| min)
             };
+            let found = elevation.is_some();
             let elevation = elevation.unwrap_or(self.elevation);
             let settled = (elevation - self.elevation).abs() < 1e-9
                 && (min_elevation - self.min_elevation).abs() < 1e-9;
-            self.elevation = elevation;
+            // Without data under the center yet, a hold follows what arrives there.
+            if !self.held || !self.elevation_known {
+                self.elevation = elevation;
+            }
+            self.elevation_known |= found;
             self.min_elevation = min_elevation;
             pass += 1;
             if settled || pass >= ELEVATION_PASSES {

@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use super::transform::project;
-use super::{ReliefPlanner, TILE_EXTENT};
+use super::{ReliefPlanner, TILE_EXTENT, TerrainTransform};
 use crate::terrain::CoveredTile;
 
 const TARGET_WORLD_STEP_PX: f64 = 4.0;
@@ -95,9 +95,18 @@ impl ReliefPlanner {
     /// The first point where the ray through a viewport point (CSS px) enters the terrain of
     /// the last planned frame from above; `None` without terrain or when it meets none.
     #[must_use]
-    pub fn raycast(&self, [x, y]: [f64; 2]) -> Option<TerrainHit> {
+    pub fn raycast(&self, point: [f64; 2]) -> Option<TerrainHit> {
+        self.raycast_through(&self.drawn.as_ref()?.0, point)
+    }
+
+    /// [`Self::raycast`] for another camera over the same drawn terrain.
+    pub(super) fn raycast_through(
+        &self,
+        transform: &TerrainTransform,
+        [x, y]: [f64; 2],
+    ) -> Option<TerrainHit> {
         let terrain = self.style.terrain?;
-        let (transform, tiles) = self.drawn.as_ref()?;
+        let (_, tiles) = self.drawn.as_ref()?;
         let coverage = Coverage {
             planner: self,
             zooms: {
@@ -202,7 +211,7 @@ impl ReliefPlanner {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::terrain::{ReliefStyle, TerrainCamera};
 
@@ -230,7 +239,7 @@ mod tests {
         planner.plan(camera()).unwrap();
     }
 
-    fn camera() -> TerrainCamera {
+    pub(in crate::terrain) fn camera() -> TerrainCamera {
         TerrainCamera {
             longitude: 9.0,
             latitude: 47.2,
@@ -244,7 +253,7 @@ mod tests {
         }
     }
 
-    fn planner(meters_per_world: f64) -> ReliefPlanner {
+    pub(in crate::terrain) fn planner(meters_per_world: f64) -> ReliefPlanner {
         let mut planner = ReliefPlanner::default();
         planner.set_style(ReliefStyle::parse(STYLE).unwrap());
         slope(&mut planner, meters_per_world);

@@ -182,6 +182,11 @@ export type MapsFlatRasterRuntime = {
    * empty for flat ground: it decides which tiles are in view and at which zoom.
    */
   setGroundRelief?(range: Float64Array): void;
+  /**
+   * Meters the point a gesture grabbed on 3D terrain lies above the camera center: pans, zooms
+   * and rotations hold the plane at that height. 0 is the map plane.
+   */
+  setAnchorHeight?(meters: number): void;
   /** The constant `background-color` as JSON, or an empty string for the surface default. */
   setBackgroundStyle(style: string): void;
   setViewState(viewState: MapViewState): void;
@@ -219,6 +224,7 @@ type MapsFlatRasterWasmRuntime = {
   cancelFlight(): void;
   setSkyStyle(style: string): void;
   setGroundRelief(range: Float64Array): void;
+  setAnchorHeight(meters: number): void;
   /** The constant `background-color` as JSON, or an empty string for the surface default. */
   setBackgroundStyle(style: string): void;
   free?: () => void;
@@ -316,6 +322,10 @@ export async function loadMapsFlatRasterRuntime(
     setBackgroundStyle(style) {
       assertLive(disposed);
       runtime.setBackgroundStyle(style);
+    },
+    setAnchorHeight(meters) {
+      assertLive(disposed);
+      runtime.setAnchorHeight(meters);
     },
     setGroundRelief(range) {
       assertLive(disposed);

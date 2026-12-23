@@ -22,6 +22,16 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
 }
 `;
 
+/**
+ * A shader's source as the renderer builds it: after the files its `// @requires` lines name, in
+ * their order.
+ */
+function shaderSource(file: string): string {
+  const source = readFileSync(join(SHADER_DIRECTORY, file), "utf8");
+  const required = [...source.matchAll(/^\/\/ @requires (\S+)$/gm)].map(([, name]) => name!);
+  return [...required.map(shaderSource), source].join("\n");
+}
+
 type CompilationResult = { errors: string[]; name: string };
 
 // Minimal WebGPU surface used below; the repository does not ship @webgpu/types.
@@ -43,7 +53,7 @@ test("Maps WGSL shaders compile in the browser's Tint compiler @smoke", async ({
   const shaders = readdirSync(SHADER_DIRECTORY)
     .filter((file) => file.endsWith(".wgsl"))
     .sort()
-    .map((file) => ({ code: readFileSync(join(SHADER_DIRECTORY, file), "utf8"), name: file }));
+    .map((file) => ({ code: shaderSource(file), name: file }));
   expect(shaders.length).toBeGreaterThan(0);
 
   const browser = await chromium.launch({ args: WEBGPU_SWIFTSHADER_ARGS });

@@ -534,6 +534,13 @@ impl MapsFlatRasterRuntime {
             .map_err(|error| JsValue::from_str(&error))
     }
 
+    /// How far (m) the point a gesture grabbed on 3D terrain lies above the camera center: pans,
+    /// zooms and rotations hold the plane at that height. 0 is the map plane.
+    #[wasm_bindgen(js_name = setAnchorHeight)]
+    pub fn set_anchor_height(&mut self, meters: f64) {
+        self.inner.set_anchor_height(meters);
+    }
+
     /// How far 3D terrain falls and rises around the camera center, as `[min, max]` in meters;
     /// empty for flat ground.
     #[wasm_bindgen(js_name = setGroundRelief)]

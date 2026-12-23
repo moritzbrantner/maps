@@ -1060,6 +1060,18 @@ function referenceStyle(name: string) {
       return reliefStyle(false);
     case "hillshade-terrain":
       return reliefStyle(true);
+    case "terrain-fog":
+      return {
+        ...reliefStyle(true),
+        sky: {
+          "fog-color": "#c9b8d8",
+          "fog-ground-blend": 0.2,
+          "horizon-color": "#f6e7c1",
+          "horizon-fog-blend": 0.6,
+          "sky-color": "#3a7bd5",
+          "sky-horizon-blend": 0.6,
+        },
+      };
     case "symbols": {
       const style = vectorStyle();
       style.layers.push(...SYMBOL_LAYERS);
@@ -1070,6 +1082,7 @@ function referenceStyle(name: string) {
       style.layers.push(...LINE_LAYERS);
       return style;
     }
+    case "terrain-gestures":
     case "terrain-picking": {
       const style = { ...vectorStyle(), glyphs: GLYPHS_URL, terrain: TERRAIN };
       style.sources["dem-terrain"] = DEM_SOURCE;
@@ -1164,7 +1177,9 @@ function styleFor(): RasterMapStyle {
   if (scenario.basemap === "vector") {
     // Maps draws the basemap from `tileset`; MapLibre from the equivalent style.
     const style =
-      scenario.unsupported || scenario.name === "terrain-picking" || tilesetLayers(scenario.name)
+      scenario.unsupported ||
+      ["terrain-gestures", "terrain-picking"].includes(scenario.name) ||
+      tilesetLayers(scenario.name)
         ? referenceStyle(scenario.name)
         : vectorStyle();
     return style as unknown as RasterMapStyle;
@@ -1452,6 +1467,8 @@ function renderScenario(name: string): (context: LayerContext) => ReactNode {
     case "symbol-overscaled-deep":
     case "tileset-lines":
     case "terrain-symbols":
+    case "terrain-gestures":
+    case "terrain-fog":
     case "hillshade":
     case "hillshade-terrain":
     case "background-only-translucent":

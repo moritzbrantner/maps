@@ -138,7 +138,10 @@ impl SkyGpu {
                 surface_format,
                 SurfaceEffectDescriptor {
                     label: "Maps fog",
-                    shader: include_str!("shaders/fog.wgsl"),
+                    shader: concat!(
+                        include_str!("shaders/fog_color.wgsl"),
+                        include_str!("shaders/fog.wgsl")
+                    ),
                     vertex: "vs_fog",
                     fragment: "fs_fog",
                     uniform_bytes: FOG_UNIFORM_BYTES,

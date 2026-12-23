@@ -1363,6 +1363,30 @@ impl MapsWgpuBaseMapRenderer {
             .collect()
     }
 
+    /// Holds the elevation of the camera center during a gesture over 3D terrain, or lets the
+    /// center follow the ground again.
+    #[wasm_bindgen(js_name = holdTerrainElevation)]
+    pub fn hold_terrain_elevation(&mut self, held: bool) {
+        self.relief.hold_elevation(held);
+    }
+
+    /// How far (m) the ground under a viewport point (CSS px) of the last frame lies above the
+    /// camera center; 0 where a gesture cannot hold it. For `setAnchorHeight`.
+    #[wasm_bindgen(js_name = terrainAnchorHeight)]
+    pub fn terrain_anchor_height(&self, x: f64, y: f64) -> f64 {
+        self.relief.anchor_height([x, y])
+    }
+
+    /// The camera `[longitude, latitude, zoom]` that looks from the same place as the last
+    /// frame's with its center on the ground; empty when it is there. A positive `zoom_delta`
+    /// is that of a gesture about to zoom in, which only follows nearby ground.
+    #[wasm_bindgen(js_name = recenterOnTerrain)]
+    pub fn recenter_on_terrain(&mut self, zoom_delta: f64, max_zoom: f64) -> Vec<f64> {
+        self.relief
+            .recenter((zoom_delta > 0.0).then_some((zoom_delta, max_zoom)))
+            .map_or_else(Vec::new, |center| center.to_vec())
+    }
+
     /// The `[longitude, latitude]` where a viewport point (CSS px) meets the 3D terrain of the
     /// last frame; empty without terrain, or when the point shows none.
     #[wasm_bindgen(js_name = unprojectOnTerrain)]
@@ -2248,7 +2272,7 @@ impl MapsWgpuBaseMapRenderer {
             draw_calls += drawn;
         }
         // MapLibre draws the fog once, after the last draped layer. This one is for flat ground;
-        // fog on terrain is #352.
+        // terrain is drawn with its own.
         let fog = self.frame_fog.filter(|_| !terrain);
         if let Some(fog) = &fog {
             self.sky
@@ -2509,6 +2533,7 @@ impl MapsWgpuBaseMapRenderer {
                 shapes: !retained_frames.is_empty(),
                 moving,
             },
+            self.frame_fog.as_ref(),
         );
         if relief.targets.is_empty() {
             return relief;

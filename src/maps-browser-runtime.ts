@@ -20,6 +20,7 @@ import {
   needsShortbreadBitmaps,
   paintShortbreadTile,
 } from "./shortbread-tile-paint";
+import { createMapsTerrainGesture } from "./maps-terrain-gesture";
 import type { ShortbreadTilePixels } from "./shortbread-tile-pixels";
 import { createMapsPointerGesture } from "./canvas-flat-gesture";
 import { drawCanvasFog, drawCanvasSky, premultipliedCssColor } from "./canvas-sky";
@@ -414,6 +415,14 @@ export function createMapsBrowserRuntime(
   // only schedules its frames. `null` when no flight runs.
   let flightFrame: number | null = null;
   let flightStartTime = 0;
+  const terrainGesture = createMapsTerrainGesture({
+    orientation: () => {
+      const { bearing, pitch } = activeController?.getViewState() ?? {};
+      return { bearing, pitch };
+    },
+    renderer: () => (activeController?.terrain() ? activeRenderer : null),
+    runtime: () => activeRuntime,
+  });
   const scrollZoom = createMapsScrollZoom(() => scheduleCameraFrame("zoom", scrollZoomFrame));
 
   function assertActive() {
@@ -472,6 +481,8 @@ export function createMapsBrowserRuntime(
     if (!preserveCommands) {
       cameraReason = null;
       cameraCommands = [];
+      // The camera is placed anew, or its viewport is: nothing is grabbed any more.
+      terrainGesture.abandon();
       // A dropped scroll-zoom frame would otherwise leave the gesture waiting forever.
       scrollZoom.reset();
     }
@@ -512,6 +523,12 @@ export function createMapsBrowserRuntime(
     } catch (error) {
       config.onError?.(error);
     }
+  }
+
+  /** Ends a gesture over 3D terrain one frame after its last commands were drawn (#352). */
+  function endTerrainGesture(reason: MapViewStateChangeReason) {
+    if (!terrainGesture.active()) return;
+    scheduleCameraFrame(reason, () => scheduleCameraFrame(reason, () => terrainGesture.end()));
   }
 
   /** A read of the camera sees a scheduled camera change at once, as MapLibre's `jumpTo`. */
@@ -638,6 +655,7 @@ export function createMapsBrowserRuntime(
       } else {
         kineticLastFrameTime = null;
         kineticAnchor = null;
+        endTerrainGesture("pan");
       }
     };
 
@@ -666,11 +684,16 @@ export function createMapsBrowserRuntime(
     const step = scrollZoom.frame(runtime.zoom(), (zoom) =>
       Math.min(Math.max(zoom, 0), effectiveMaxZoom),
     );
-    if (!step) return;
+    if (!step) {
+      endTerrainGesture("zoom");
+      return;
+    }
     if (step.zoomDelta !== 0) {
+      terrainGesture.zoom(step.around, step.zoomDelta, effectiveMaxZoom);
       runtime.zoomAbout(step.zoomDelta, step.around.x, step.around.y, 0, effectiveMaxZoom);
     }
     if (step.needsFrame) scheduleCameraFrame("zoom", scrollZoomFrame);
+    else endTerrainGesture("zoom");
   }
 
   async function initialize() {
@@ -1072,6 +1095,7 @@ export function createMapsBrowserRuntime(
     }
     if (event.pointerType === "mouse" && event.button !== 0) return;
     interruptCamera();
+    endTerrainGesture("pan");
     velocityTracker.clear();
     pointerTimes.set(event.pointerId, event.timeStamp);
     gesture.pointerDown(event.pointerId, pointerPosition(event.clientX, event.clientY));
@@ -1137,6 +1161,7 @@ export function createMapsBrowserRuntime(
           velocityTracker.record(delta.deltaX, delta.deltaY, event.timeStamp - previousTime);
         }
         scheduleCameraFrame("pan", () => {
+          terrainGesture.grab(delta);
           runtime.panBetween(delta.previousX, delta.previousY, delta.x, delta.y);
         });
         return;
@@ -1147,6 +1172,7 @@ export function createMapsBrowserRuntime(
       const deltaBearing = maxBounds ? 0 : delta.deltaBearing;
       const reason = delta.deltaZoom !== 0 ? "zoom" : deltaBearing !== 0 ? "rotate" : "pan";
       scheduleCameraFrame(reason, () => {
+        terrainGesture.grab(delta);
         if (delta.deltaX !== 0 || delta.deltaY !== 0) {
           runtime.panBetween(delta.previousX, delta.previousY, delta.x, delta.y);
         }
@@ -1176,6 +1202,7 @@ export function createMapsBrowserRuntime(
       if (velocity) {
         startKineticPan(velocity, pointerPosition(event.clientX, event.clientY));
       }
+      if (!kineticState) endTerrainGesture("pan");
     } else {
       velocityTracker.clear();
     }
@@ -1187,6 +1214,7 @@ export function createMapsBrowserRuntime(
     gesture.pointerUp(event.pointerId);
     velocityTracker.clear();
     cancelKineticPan();
+    if (gesture.pointerCount() === 0) endTerrainGesture("pan");
   }
   function update(next: MapsBrowserRuntimeOptions) {
     if (cancelled) return;

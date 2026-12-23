@@ -1,6 +1,8 @@
+// @requires fog_color.wgsl
 // MapLibre GL JS 6.15 `terrain.{vertex,fragment}.glsl` and the prelude's `get_elevation`
 // (#324): a terrain tile mesh lifted by its DEM tile and textured with the tile's render
-// target. Fog (`u_fog_ground_blend_opacity`) is zero below 60° pitch and not drawn.
+// target. Fog follows `fog_color.wgsl`: MapLibre blends it over the terrain in a pass of its own;
+// blending it here gives the same colors.
 //
 // MapLibre renders terrain targets upside down (GL framebuffers start at the bottom row) and
 // samples them at `1 - y`; WebGPU targets start at the top row, so this samples at `y`.
@@ -12,6 +14,9 @@ struct TerrainTile {
   unpack: vec4<f32>,
   // exaggeration, skirt length (m), DEM present (1/0).
   params: vec4<f32>,
+  fog: FogPaint,
+  // The clip w of fog depth 0 and 1: the near and far planes of MapLibre's fog matrix.
+  fog_planes: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> tile: TerrainTile;
@@ -22,6 +27,13 @@ struct TerrainTile {
 struct VertexOutput {
   @builtin(position) position: vec4<f32>,
   @location(0) uv: vec2<f32>,
+};
+
+struct TerrainOutput {
+  @builtin(position) position: vec4<f32>,
+  @location(0) uv: vec2<f32>,
+  // The clip w of the ground, also on the skirts that hang below it.
+  @location(1) distance: f32,
 };
 
 // grab an elevation value from a raster-dem texture
@@ -48,18 +60,24 @@ fn get_elevation(pos: vec2<f32>) -> f32 {
 }
 
 @vertex
-fn vs_main(@location(0) pos3d: vec3<f32>) -> VertexOutput {
+fn vs_main(@location(0) pos3d: vec3<f32>) -> TerrainOutput {
   let elevation = get_elevation(pos3d.xy);
   let ele_delta = select(0.0, tile.params.y, pos3d.z == 1.0);
-  var output: VertexOutput;
+  var output: TerrainOutput;
   output.uv = pos3d.xy / 8192.0;
   output.position = tile.matrix * vec4<f32>(pos3d.xy, elevation - ele_delta, 1.0);
+  output.distance = (tile.matrix * vec4<f32>(pos3d.xy, elevation, 1.0)).w;
   return output;
 }
 
 @fragment
-fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-  return textureSample(surface, surface_sampler, input.uv);
+fn fs_main(input: TerrainOutput) -> @location(0) vec4<f32> {
+  let color = textureSample(surface, surface_sampler, input.uv);
+  let near = tile.fog_planes.x;
+  let far = tile.fog_planes.y;
+  let depth = far / (far - near) * (1.0 - near / input.distance);
+  let fog = fog_at(depth, tile.fog);
+  return fog + color * (1.0 - fog.a);
 }
 
 // MapLibre's raster program drawing a raster tile into a terrain tile's target.
