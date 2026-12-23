@@ -1,5 +1,9 @@
 import { validateMapsTileset, type MapsTileset } from "../src/maps-tileset";
 
+/** The Asset Tooling release that publishes every Atlas archive under its digest name. */
+export const ATLAS_RELEASE_URL =
+  "https://github.com/moritzbrantner/asset-tooling/releases/download/maps-shortbread";
+
 /** Published Asset Tooling #483 output; resolved by the #270 Pages build. */
 const source = {
   provider: "Geofabrik",

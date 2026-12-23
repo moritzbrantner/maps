@@ -10,8 +10,9 @@ import { MapView } from "../src/map-view";
 import type { MapsPlaceSearchResult } from "../src/maps-place-search";
 import { clearMapsDownloadedTiles } from "../src/maps-tile-persistence";
 import { createFixturePmtilesXyzTileset } from "../src/tileset-fixtures";
-import { atlasReleaseIndex, createAtlasTileset } from "./atlas-source";
+import { ATLAS_RELEASE_URL, atlasReleaseIndex, createAtlasTileset } from "./atlas-source";
 import { withFixturePlaceSearch } from "./place-search-fixtures";
+import { REPOSITORY_URL } from "./repository";
 import { createShowcaseTileset } from "./showcase-tileset";
 
 type EngineController = MapSurfaceController & { getRendererStats(): MapsRendererStats | null };
@@ -250,7 +251,7 @@ export function EnginePage() {
           <a href="?view=inspector">Renderer inspector</a>
           <a href={`${import.meta.env.BASE_URL}stats/`}>Stats</a>
           <a href={`${import.meta.env.BASE_URL}benchmarks/`}>Benchmark evidence</a>
-          <a href="https://github.com/moritzbrantner/maps">Source ↗</a>
+          <a href={REPOSITORY_URL}>Source ↗</a>
         </nav>
       </header>
 
@@ -466,7 +467,7 @@ export function EnginePage() {
             </a>{" "}
             · 2026-01-01 snapshot ·{" "}
             <a
-              href={`https://github.com/moritzbrantner/asset-tooling/releases/download/maps-shortbread/${atlasReleaseIndex.tilesets[source === "atlas" ? 0 : 1]!.archiveRef.path}`}
+              href={`${ATLAS_RELEASE_URL}/${atlasReleaseIndex.tilesets[source === "atlas" ? 0 : 1]!.archiveRef.path}`}
             >
               Download source tiles
             </a>{" "}

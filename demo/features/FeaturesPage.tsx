@@ -35,6 +35,7 @@ import {
 import { demoTracks, formatDemoTimelineTime } from "../data/demo-timeline";
 import { formatTemperatureValue } from "../lib/format";
 import { getDemoFeatureId, getDemoGeoJsonLabel } from "../lib/geojson-features";
+import { REPOSITORY_URL } from "../repository";
 import { createShowcaseTileset } from "../showcase-tileset";
 import {
   comingFeatures,
@@ -103,7 +104,7 @@ export function FeaturesPage() {
           <a href={`${import.meta.env.BASE_URL}engine/`}>Engine</a>
           <a href={`${import.meta.env.BASE_URL}stats/`}>Stats</a>
           <a href={`${import.meta.env.BASE_URL}benchmarks/`}>Benchmark evidence</a>
-          <a href="https://github.com/moritzbrantner/maps">Source ↗</a>
+          <a href={REPOSITORY_URL}>Source ↗</a>
         </nav>
       </header>
 

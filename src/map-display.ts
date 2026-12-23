@@ -97,12 +97,15 @@ export type LegacyRasterMapStyle = {
   tiles?: string | readonly string[] | false;
 } & Record<string, unknown>;
 export type RasterMapStyle = MapLibreMapStyle | LegacyRasterMapStyle;
+/** Raster tiles of a Map View whose style names none; a style's own `tiles` replace them. */
+const DEFAULT_RASTER_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+
 export const defaultMapLibreStyle = {
   sources: {
     osm: {
       attribution: "\u00a9 OpenStreetMap contributors",
       tileSize: 256,
-      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+      tiles: [DEFAULT_RASTER_TILE_URL],
       type: "raster",
     },
   },
@@ -282,7 +285,7 @@ export function resolveMapLibreStyle(mapStyle: RasterMapStyle): MapLibreMapStyle
     return mapStyle as MapLibreMapStyle;
   }
 
-  const tiles = mapStyle.tiles ?? "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+  const tiles = mapStyle.tiles ?? DEFAULT_RASTER_TILE_URL;
   const url = Array.isArray(tiles) ? tiles[0] : tiles;
 
   if (tiles === false || !url) {
