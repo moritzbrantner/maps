@@ -172,11 +172,13 @@ describe("Canvas Tileset basemap painting", () => {
       lines: Array.from({ length: lines }, (_, index) => street(index)),
       polygons: [{ kind: "land", rings: [square(0, 0, 10)], sourceKind: null }],
     });
-    expect(needsShortbreadBitmaps([])).toBe(false);
-    expect(needsShortbreadBitmaps([tile(1_000), tile(1_000)])).toBe(false);
+    expect(needsShortbreadBitmaps([], false)).toBe(false);
+    expect(needsShortbreadBitmaps([tile(1_000), tile(1_000)], true)).toBe(false);
     // Each tile alone fits; together they pass 60,000 vertices.
-    expect(needsShortbreadBitmaps([tile(16_000)])).toBe(false);
-    expect(needsShortbreadBitmaps([tile(16_000), tile(16_000)])).toBe(true);
+    expect(needsShortbreadBitmaps([tile(16_000)], false)).toBe(false);
+    expect(needsShortbreadBitmaps([tile(16_000), tile(16_000)], false)).toBe(true);
+    // Projecting costs more: half as many are too much under pitch.
+    expect(needsShortbreadBitmaps([tile(16_000)], true)).toBe(true);
   });
 
   test("refuses a tile without a finite place on screen", () => {

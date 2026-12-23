@@ -148,20 +148,25 @@ function runPath(run: PaintRun) {
 
 /**
  * Vertices a frame may stroke and fill while the camera moves: about 7 ms in software-rendered
- * Chromium, where copying the same tiles' bitmaps takes 5 ms whatever they hold. Under pitch both
- * cost several times as much and break even at about the same size.
+ * Chromium, where copying the same tiles' bitmaps takes 5 ms whatever they hold. Under pitch,
+ * where bitmaps are warped, the two break even at about half as many.
  */
 const MOTION_VERTEX_BUDGET = 60_000;
+const PITCHED_MOTION_VERTEX_BUDGET = 30_000;
 
 /**
  * Whether these tiles are too detailed to draw as geometry in every frame of a moving camera.
  * Their bitmaps stand in until it rests, with lines scaled by at most the zoom fraction.
  */
-export function needsShortbreadBitmaps(tiles: readonly ShortbreadTilePixels[]): boolean {
+export function needsShortbreadBitmaps(
+  tiles: readonly ShortbreadTilePixels[],
+  pitched: boolean,
+): boolean {
+  const budget = pitched ? PITCHED_MOTION_VERTEX_BUDGET : MOTION_VERTEX_BUDGET;
   let vertices = 0;
   for (const tile of tiles) {
     vertices += paintPlan(tile).vertices;
-    if (vertices > MOTION_VERTEX_BUDGET) return true;
+    if (vertices > budget) return true;
   }
   return false;
 }

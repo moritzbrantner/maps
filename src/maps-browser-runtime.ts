@@ -2951,6 +2951,7 @@ function drawCanvasFrame(
       frame.placements.flatMap((placement) =>
         placement.visible === false ? [] : (basemap.tile(placement.tile.key) ?? []),
       ),
+      frame.camera.pitch !== 0,
     );
   for (const placement of frame.placements) {
     // Margin-only tiles exist for translation; a viewport-only render skips them.
