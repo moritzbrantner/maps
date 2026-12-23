@@ -136,17 +136,26 @@ export function buildCanvasRasterTriangles(
   return triangles;
 }
 
-export function drawCanvasRasterTile(
-  context: CanvasRenderingContext2D,
-  image: CanvasImageSource & { height: number; width: number },
+/** The placement moved onto the pixel grid by Rust's `rasterAlignment`, as MapLibre draws it. */
+export function alignRasterPlacement(
+  placement: MapsRasterTilePlacement,
+  { rasterAlignment }: MapsRasterRenderCamera,
+): MapsRasterTilePlacement {
+  if (!rasterAlignment) return placement;
+  const [x, y] = rasterAlignment;
+  return {
+    ...placement,
+    localNorth: placement.localNorth + y,
+    localWest: placement.localWest + x,
+  };
+}
+
+/** The tile's screen corners when the camera maps it without perspective, else `null`. */
+export function projectAffineTile(
   placement: MapsRasterTilePlacement,
   renderCamera: MapsRasterRenderCamera,
   viewport: CanvasViewport,
-  devicePixelRatio: number,
-  subdivisions: number,
-): boolean {
-  if (!Number.isFinite(devicePixelRatio) || devicePixelRatio <= 0) return false;
-
+) {
   const topLeft = projectRasterLocalPoint(
     renderCamera,
     viewport,
@@ -172,19 +181,34 @@ export function drawCanvasRasterTile(
     placement.localNorth - placement.localSize,
   );
 
-  if (
-    topLeft &&
+  return topLeft &&
     topRight &&
     bottomLeft &&
     bottomRight &&
     isAffineQuad(topLeft, topRight, bottomLeft, bottomRight)
-  ) {
+    ? { bottomLeft, topLeft, topRight }
+    : null;
+}
+
+export function drawCanvasRasterTile(
+  context: CanvasRenderingContext2D,
+  image: CanvasImageSource & { height: number; width: number },
+  placement: MapsRasterTilePlacement,
+  renderCamera: MapsRasterRenderCamera,
+  viewport: CanvasViewport,
+  devicePixelRatio: number,
+  subdivisions: number,
+): boolean {
+  if (!Number.isFinite(devicePixelRatio) || devicePixelRatio <= 0) return false;
+
+  const corners = projectAffineTile(placement, renderCamera, viewport);
+  if (corners) {
     return drawAffineRasterTile(
       context,
       image,
-      topLeft,
-      topRight,
-      bottomLeft,
+      corners.topLeft,
+      corners.topRight,
+      corners.bottomLeft,
       devicePixelRatio,
     );
   }

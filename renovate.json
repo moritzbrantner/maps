@@ -70,6 +70,17 @@
         "geojson"
       ],
       "allowedVersions": ">=0.24.0 <0.25.0"
+    },
+    {
+      "description": "Bump built editor packages from dist/<package> by hand. Default branch digests point to source.",
+      "matchPackageNames": [
+        "@moenarch/editor-core",
+        "@moritzbrantner/ui"
+      ],
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "enabled": false
     }
   ]
 }

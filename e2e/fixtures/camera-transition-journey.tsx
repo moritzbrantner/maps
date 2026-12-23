@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+
+import type { ReferenceCameraMap } from "../../scripts/engine-reference/maplibre-camera-transition";
 
 import {
   GeoJsonLayer,
@@ -24,9 +26,20 @@ import { createStaticRegionGrid } from "./temporal-playback-workloads";
  * Every presented camera frame is recorded with its animation-frame time, so the journey can
  * count presented flight frames, the gaps between them (stalls) and frames after an
  * interruption.
+ *
+ * `?implementation=reference` flies MapLibre GL itself over the same data instead, for the
+ * #433 Fast comparison: the page records the camera frames of whoever draws, and React keeps
+ * the camera in state either way.
  */
 
 configureMapsWasmPackage("/wasm/maps_wasm.js");
+
+// Loaded only for the reference, so the first-party page never carries MapLibre.
+const reference =
+  new URLSearchParams(location.search).get("implementation") === "reference"
+    ? await import("../../scripts/engine-reference/maplibre-camera-transition")
+    : null;
+let referenceMap: ReferenceCameraMap | null = null;
 
 const WHITE_TILE =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC";
@@ -70,9 +83,13 @@ type Controller = MapSurfaceController & { getRendererStats(): MapsRendererStats
 declare global {
   interface Window {
     cameraJourney: {
+      /** Who draws, once the map is presented: `wgpu`, `canvas2d`, or MapLibre's `webgl2`. */
+      backend(): string | null;
       controller: Controller | null;
       /** `performance.now()` when the last flyTo command was issued. */
       commandTime: number;
+      /** Whether a flight is in progress. */
+      flying(): boolean;
       fly(view: CameraJourneyView, options?: MapFlyToOptions): void;
       /** Trace length when the last pointer press reached the page (capture phase). */
       pointerDownTraceLength: number | null;
@@ -86,12 +103,42 @@ declare global {
   }
 }
 
+const MAP_LABEL = "Camera transition journey";
+const mapsCanvas = () =>
+  document.querySelector(`[aria-label="${MAP_LABEL}"] canvas[data-flat-runtime="maps"]`);
+
+function record(reason: TraceEntry["reason"], viewState: MapViewState) {
+  const frameTime = document.timeline.currentTime;
+  window.cameraJourney.trace.push({
+    frameTime: typeof frameTime === "number" ? frameTime : performance.now(),
+    reason,
+    viewState,
+  });
+}
+
 window.cameraJourney = {
+  backend() {
+    if (reference) return referenceMap?.backend() ?? null;
+    const { controller } = window.cameraJourney;
+    const map = document.querySelector(`[aria-label="${MAP_LABEL}"]`);
+    const renderer = mapsCanvas()?.getAttribute("data-map-base-renderer");
+    return controller &&
+      map?.getAttribute("data-map-ready") === "true" &&
+      (renderer === "wgpu" || renderer === "canvas2d")
+      ? renderer
+      : null;
+  },
   commandTime: 0,
   controller: null,
-  fly(view, options) {
+  flying: () =>
+    reference
+      ? (referenceMap?.flying() ?? false)
+      : mapsCanvas()?.getAttribute("data-map-camera-transition") === "fly-to",
+  fly(view, options = {}) {
+    const target = CAMERA_JOURNEY_VIEWS[view];
     window.cameraJourney.commandTime = performance.now();
-    window.cameraJourney.controller?.flyTo(CAMERA_JOURNEY_VIEWS[view], options);
+    if (reference) referenceMap?.flyTo(target, options);
+    else window.cameraJourney.controller?.flyTo(target, options);
   },
   pointerDownTraceLength: null,
   setMounted: () => 0,
@@ -108,6 +155,39 @@ window.addEventListener(
   { capture: true },
 );
 
+/** MapLibre at the Map View's place and size, reporting each frame like `onViewStateChange`. */
+function ReferenceMapView({
+  onViewStateChange,
+  viewState,
+  width,
+}: {
+  onViewStateChange(next: MapViewState): void;
+  viewState: MapViewState;
+  width: number;
+}) {
+  const container = useRef<HTMLDivElement>(null);
+  const initial = useRef(viewState);
+  useLayoutEffect(() => {
+    const { bearing = 0, center, pitch = 0, zoom } = initial.current;
+    const map = reference!.mountReferenceCameraMap(container.current!, {
+      camera: { bearing, center, pitch, zoom },
+      onMove(next, user) {
+        record(user ? "pan" : "fly-to", next);
+        onViewStateChange(next);
+      },
+      points: POINTS,
+      regions: REGIONS,
+      tiles: { maxZoom: 19, tileSize: 256, url: WHITE_TILE },
+    });
+    referenceMap = map;
+    return () => {
+      referenceMap = null;
+      map.remove();
+    };
+  }, []);
+  return <div aria-label={MAP_LABEL} ref={container} style={{ height: 600, width }} />;
+}
+
 function CameraTransitionJourney() {
   const [mounted, setMounted] = useState(true);
   const [width, setWidth] = useState(1280);
@@ -120,24 +200,28 @@ function CameraTransitionJourney() {
   };
   window.cameraJourney.setWidth = setWidth;
 
+  if (reference) {
+    return (
+      <main>
+        {mounted ? (
+          <ReferenceMapView onViewStateChange={setViewState} viewState={viewState} width={width} />
+        ) : null}
+      </main>
+    );
+  }
   return (
     <main>
       {mounted ? (
         <MapView
           fitToData={false}
           flatRuntime="maps"
-          mapLabel="Camera transition journey"
+          mapLabel={MAP_LABEL}
           mapStyle={MAP_STYLE}
           onMapControllerReady={(controller) => {
             window.cameraJourney.controller = controller as Controller;
           }}
           onViewStateChange={(next, context) => {
-            const frameTime = document.timeline.currentTime;
-            window.cameraJourney.trace.push({
-              frameTime: typeof frameTime === "number" ? frameTime : performance.now(),
-              reason: context.reason,
-              viewState: next,
-            });
+            record(context.reason, next);
             setViewState(next);
           }}
           style={{ height: 600, width }}

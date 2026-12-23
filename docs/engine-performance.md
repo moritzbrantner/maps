@@ -580,10 +580,10 @@ depends on every position, so this is the declared required work, not an increme
 promise. Camera frames and unrelated commits neither prepare nor sample, and no phase rewrote
 the static regions or re-uploaded tiles.
 
-**Not a Fast verdict.** Every phase stayed inside the frame budget with no long task at 2,000
-tracks on the Canvas fallback. No reference implementation or parent revision runs this
-journey, so the comparison is unavailable; WebGPU timing and larger track counts are not
-measured.
+Every phase of these captures stayed inside the frame budget with no long task at 2,000 tracks
+on the Canvas fallback. They are descriptive; the Fast verdict is the later
+[parent comparison](feature-completion.md#moving-features-fast-evidence-172-phase-e). WebGPU
+timing and larger track counts are not measured.
 
 ## Animated camera transitions (#433 Fast)
 
@@ -634,8 +634,9 @@ plans and GPU frames, Berlin → Paris 65 / 65 / 64, Samoa → Paris 67 / 67 / 6
 50–100 ms. An earlier attempt to run the parent there did not complete the journey (one stage
 exceeded its 30 s wait).
 
-**Not a Fast verdict.** No MapLibre reference or Moonlight policy covers this journey; GPU
-completion time, GPU and WASM memory are unavailable.
+These captures are descriptive; the Fast verdict is the later
+[MapLibre comparison](feature-completion.md#animated-flyto-fast-evidence-433). GPU completion
+time, GPU and WASM memory are unavailable.
 
 ## Evidence tooling repair — September 30
 
@@ -696,10 +697,9 @@ the additional merge pass. These uncontrolled samples do not establish a build-t
 speedup. `-Oz` was rejected: it reduced raw WASM to 597,417 bytes but increased
 its gzip size and failed the complete compressed-package gate.
 
-Packed-consumer checks follow Timeline Editor's established Git-source install
-contract: the optional source peer's exact UI and editor-core prerequisites are
-listed and trusted directly. This handles Bun's skipped transitive Git preparation
-without adding a new Maps peer or weakening optional-peer coverage. The shared
+Packed-consumer checks trust the optional Timeline Editor source peer. UI
+comes from the matching built distribution and Editor Core stays transitive.
+This exercises the same dependency graph as an application using the editor. The shared
 npm pack parser accepts both npm 10's array and npm 12's package-keyed envelope.
 The broader representative Fast acceptance in #169 remains open.
 

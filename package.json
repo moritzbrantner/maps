@@ -151,9 +151,9 @@
     "polygon-clipping": "^0.15.7"
   },
   "devDependencies": {
-    "@moenarch/editor-core": "git+https://github.com/moritzbrantner/editor-core.git#982ece206f538ee8cc708c2964828fa3300f8ad4",
-    "@moritzbrantner/timeline-editor": "git+https://github.com/moritzbrantner/timeline-editor.git#main",
-    "@moritzbrantner/ui": "git+https://github.com/moritzbrantner/ui.git#9fc17c0fa928fe8750698bccffe81cfe970d1da0",
+    "@moenarch/editor-core": "github:moritzbrantner/editor-core#5bfcb28a8532a4eb4084e9397b4faad9f9db9277",
+    "@moritzbrantner/timeline-editor": "git+https://github.com/moritzbrantner/timeline-editor.git#13bce9879d5e21be61cf98d90f37d3cd99d037e4",
+    "@moritzbrantner/ui": "github:moritzbrantner/ui#6b0d9688b6289134d80a71fc11efcf20e821da22",
     "@playwright/test": "1.64.1",
     "@tailwindcss/vite": "4.3.5",
     "@tanstack/react-query": "5.108.9",
@@ -162,7 +162,7 @@
     "@types/geojson": "7946.0.16",
     "@types/leaflet": "1.9.23",
     "@types/node": "26.6.12",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@types/supercluster": "7.1.3",
     "@vitejs/plugin-react": "6.3.1",
@@ -198,8 +198,6 @@
     }
   },
   "overrides": {
-    "@moenarch/editor-core": "git+https://github.com/moritzbrantner/editor-core.git#982ece206f538ee8cc708c2964828fa3300f8ad4",
-    "@moritzbrantner/ui": "git+https://github.com/moritzbrantner/ui.git#9fc17c0fa928fe8750698bccffe81cfe970d1da0",
     "brace-expansion": "5.1.6",
     "browserslist": "4.29.6",
     "fast-uri": "4.2.4",
@@ -214,9 +212,7 @@
     "vite": "8.4.1"
   },
   "trustedDependencies": [
-    "@moenarch/editor-core",
     "@moritzbrantner/timeline-editor",
-    "@moritzbrantner/ui",
     "mobile-analysis"
   ]
 }
