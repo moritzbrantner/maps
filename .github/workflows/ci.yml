@@ -113,7 +113,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
       - name: Install verified wasm-bindgen CLI
         run: bash scripts/install-wasm-bindgen-ci.sh
       - name: Validate Rust and WASM tooling
@@ -145,7 +145,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
       - name: Install verified wasm-bindgen CLI
         run: bash scripts/install-wasm-bindgen-ci.sh
       # Cache downloaded crate inputs, never this candidate's prepared package or target.
