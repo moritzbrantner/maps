@@ -472,6 +472,8 @@ pub(super) struct ApplicationPatternDraw {
 }
 
 pub(super) const POLYGON_COVER_VERTEX_COUNT: u32 = 6;
+/// The quad every instanced circle is drawn on.
+pub(super) const CIRCLE_VERTEX_COUNT: u32 = 6;
 
 #[derive(Default)]
 pub(super) struct ApplicationGeometry {
