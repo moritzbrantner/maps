@@ -33,6 +33,8 @@ pub(crate) const RTT_SIZE: u32 = 1024;
 const MESH_SIZE: u32 = 128;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
 const RTT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// Meters by which [`ReliefGpu::ground_relief`] changes.
+const GROUND_RELIEF_STEP: f64 = 250.0;
 /// Relief raster tiles kept beyond the current frame's.
 const RASTER_CACHE_TILES: usize = 256;
 /// `extTextureFilterAnisotropicMax` of the WebGL contexts MapLibre runs on.
@@ -212,6 +214,7 @@ pub(crate) struct ReliefGpu {
     stale_redrawn: bool,
     /// Targets left stale this frame; the host renders another frame.
     follow_up: bool,
+    ground: Option<[f64; 2]>,
 }
 
 impl ReliefGpu {
@@ -538,6 +541,7 @@ impl ReliefGpu {
             revision: 0,
             stale_redrawn: false,
             follow_up: false,
+            ground: None,
         }
     }
 
@@ -566,6 +570,12 @@ impl ReliefGpu {
     /// Whether terrain targets were left stale for this frame, so the host renders again.
     pub(crate) fn needs_follow_up(&self) -> bool {
         self.follow_up
+    }
+
+    /// How far the terrain of the last frame falls and rises around the camera center (m), in
+    /// steps that do not change with every camera frame; `None` without terrain.
+    pub(crate) fn ground_relief(&self) -> Option<[f64; 2]> {
+        self.ground
     }
 
     pub(crate) fn set_camera(&mut self, camera: ReliefCamera) {
@@ -719,6 +729,20 @@ impl ReliefGpu {
             device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
         self.encode_prepares(device, &frame, &mut slots, &mut encoder);
 
+        self.ground = self.planner.style().terrain.map(|_| {
+            let center = frame.transform.camera.elevation;
+            let [min, max] = frame
+                .terrain
+                .iter()
+                .filter_map(|tile| tile.min_max)
+                .fold([center; 2], |[low, high], (min, max)| {
+                    [low.min(min), high.max(max)]
+                });
+            [
+                ((min - center) / GROUND_RELIEF_STEP).floor() * GROUND_RELIEF_STEP,
+                ((max - center) / GROUND_RELIEF_STEP).ceil() * GROUND_RELIEF_STEP,
+            ]
+        });
         let mut draws = ReliefDraws::default();
         let transform = &frame.transform;
         self.stale_redrawn = false;

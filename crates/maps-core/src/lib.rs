@@ -68,8 +68,8 @@ pub use engine::{
     world_size, wrap_longitude,
 };
 pub use flat_runtime::{
-    FlatRasterRuntime, FlatRasterRuntimeError, FlatRasterRuntimeLimits, RasterFramePlan,
-    RasterRenderCamera, RasterSourceSpec, RasterTilePlacement,
+    FlatRasterRuntime, FlatRasterRuntimeError, FlatRasterRuntimeLimits, GroundRelief,
+    RasterFramePlan, RasterRenderCamera, RasterSourceSpec, RasterTilePlacement,
 };
 use geo_core::{BBox, Coordinate};
 pub use geojson_vt::{

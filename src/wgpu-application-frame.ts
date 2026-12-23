@@ -781,17 +781,18 @@ export function diffMapsRetainedPolygons(
  * primitive cannot be lowered, or the frame splits into more than
  * `MAPS_RETAINED_APPLICATION_MAX_RUNS` runs. Under a `pitched` camera only lines join shape
  * groups (see `isMapsRetainedRunPitchSafe`); a frame with other shapes stays on the projected
- * path. Paint is resolved here with the screen transport's hover/selection deltas.
+ * path. With `draped`, shape groups are drawn on 3D terrain, so circles, which are not, always
+ * form point groups. Paint is resolved here with the screen transport's hover/selection deltas.
  */
 export function createMapsRetainedApplicationRuns(
   frame: MapVectorRenderFrame<unknown>,
   interaction: MapScreenInteractionState = {},
-  { pitched = false }: { pitched?: boolean } = {},
+  { draped = false, pitched = false }: { draped?: boolean; pitched?: boolean } = {},
 ): MapsRetainedApplicationRun[] | null {
   const primitives = frame.primitives;
   if (primitives.length === 0) return null;
   const color = createRetainedColorCache();
-  const groups = retainedGroupKinds(primitives);
+  const groups = retainedGroupKinds(primitives, draped);
   const runs: MapsRetainedApplicationRun[] = [];
   let start = 0;
   while (start < primitives.length) {
@@ -837,6 +838,7 @@ export function isMapsRetainedRunPitchSafe(run: MapsRetainedApplicationRun): boo
 /** Each primitive's group kind: long circle runs (or an all-circle frame) are points. */
 function retainedGroupKinds(
   primitives: readonly MapVectorRenderFrame<unknown>["primitives"][number][],
+  circlesApart: boolean,
 ): MapsRetainedApplicationRun["kind"][] {
   const kinds: MapsRetainedApplicationRun["kind"][] = [];
   const allCircles = primitives.every((primitive) => primitive.kind === "circle");
@@ -846,7 +848,9 @@ function retainedGroupKinds(
     let end = start + 1;
     while (end < primitives.length && (primitives[end]!.kind === "circle") === circles) end += 1;
     const kind =
-      circles && (allCircles || end - start >= MAPS_RETAINED_POINT_RUN_MIN) ? "points" : "polygons";
+      circles && (circlesApart || allCircles || end - start >= MAPS_RETAINED_POINT_RUN_MIN)
+        ? "points"
+        : "polygons";
     for (let index = start; index < end; index += 1) kinds.push(kind);
     start = end;
   }

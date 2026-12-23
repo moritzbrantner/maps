@@ -143,6 +143,13 @@ pub struct RasterTilePlacement {
 /// content (`placements` cover the whole surface), which lets hosts present a pure
 /// screen translation of this frame without re-rendering; otherwise only the viewport
 /// region is meaningful.
+/// How far 3D terrain rises above and falls below the ground at the camera center, in meters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GroundRelief {
+    pub min: f64,
+    pub max: f64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RasterFramePlan {
     pub render_camera: RasterRenderCamera,
@@ -215,6 +222,7 @@ pub struct FlatRasterRuntime {
     render_margin: f64,
     sky: SkyStyle,
     background: Option<[f32; 4]>,
+    ground: Option<GroundRelief>,
     last_request_camera: MapCamera,
     prefetch_offset: Option<(i64, i64)>,
     tileset: Option<MapsTileset>,
@@ -250,6 +258,7 @@ impl FlatRasterRuntime {
             render_margin: 0.0,
             sky: SkyStyle::default(),
             background: None,
+            ground: None,
             last_request_camera: camera,
             prefetch_offset: None,
             tileset: None,
@@ -339,6 +348,18 @@ impl FlatRasterRuntime {
     pub fn set_sky_style(&mut self, json: &str) -> Result<(), String> {
         self.sky = SkyStyle::parse(json)?;
         Ok(())
+    }
+
+    /// The relief of the ground when it is lifted by 3D terrain, else `None`. Terrain covers the
+    /// view with tiles of several zooms at every pitch, as MapLibre does, and lets tiles into
+    /// view that flat ground would leave outside (#352).
+    pub fn set_ground_relief(&mut self, ground: Option<GroundRelief>) {
+        self.ground = ground
+            .filter(|ground| ground.min.is_finite() && ground.max.is_finite())
+            .map(|ground| GroundRelief {
+                min: ground.min.min(0.0),
+                max: ground.max.max(0.0),
+            });
     }
 
     /// Replaces the constant background; see [`parse_background_color`].
@@ -863,6 +884,7 @@ impl FlatRasterRuntime {
             self.source,
             self.limits.max_visible_tiles,
             self.tileset.as_ref(),
+            self.ground,
         )?;
         let visible_bounds = visible_bounds_for_camera(self.camera)?;
         let visible_tiles = viewport_placements
@@ -1090,6 +1112,7 @@ impl FlatRasterRuntime {
             self.source,
             self.limits.max_visible_tiles,
             self.tileset.as_ref(),
+            self.ground,
         ) {
             Ok(mut placements) => {
                 for placement in &mut placements {
@@ -1382,9 +1405,10 @@ fn visible_tile_placements(
     source: RasterSourceSpec,
     limit: usize,
     tileset: Option<&MapsTileset>,
+    ground: Option<GroundRelief>,
 ) -> Result<Vec<RasterTilePlacement>, FlatRasterRuntimeError> {
-    if !is_flat_camera(camera) {
-        return oriented_tile_placements(camera, source, limit, tileset);
+    if ground.is_some() || !is_flat_camera(camera) {
+        return oriented_tile_placements(camera, source, limit, tileset, ground);
     }
     // North-up, unpitched: the frustum cover is exactly the viewport rectangle at one zoom.
     let center = project_web_mercator(camera.longitude, camera.latitude)
@@ -1481,6 +1505,7 @@ fn oriented_tile_placements(
     source: RasterSourceSpec,
     limit: usize,
     tileset: Option<&MapsTileset>,
+    ground: Option<GroundRelief>,
 ) -> Result<Vec<RasterTilePlacement>, FlatRasterRuntimeError> {
     let center = project_web_mercator(camera.longitude, camera.latitude)
         .ok_or(FlatRasterRuntimeError::InvalidCamera)?;
@@ -1516,7 +1541,12 @@ fn oriented_tile_placements(
             .then_some(&covers as &dyn Fn(u8, u32, u32) -> bool),
         max_tiles: Some(limit),
     };
-    let tiles = covering_tiles_within(&transform, options, None, &budget);
+    // One range for every tile: a little more than each needs, never less.
+    let elevation = |_: u8, _: u32, _: u32| ground.map(|ground| (ground.min, ground.max));
+    let terrain = ground
+        .is_some()
+        .then_some(&elevation as &dyn Fn(u8, u32, u32) -> Option<(f64, f64)>);
+    let tiles = covering_tiles_within(&transform, options, terrain, &budget);
     if tiles.len() > limit {
         return Err(FlatRasterRuntimeError::TileCoverOverflow {
             required: tiles.len(),
@@ -2392,6 +2422,36 @@ mod tests {
     }
 
     #[test]
+    fn terrain_varies_the_covering_zoom_and_lets_raised_ground_into_view() {
+        let cover = |pitch: f64, ground: Option<GroundRelief>| {
+            let mut runtime = runtime_with_camera([8.4, 46.75], 8.4, 20.0, pitch, 720.0, 480.0);
+            runtime.set_ground_relief(ground);
+            let tiles: BTreeSet<TileId> = runtime
+                .frame_plan()
+                .unwrap()
+                .placements
+                .iter()
+                .map(|placement| placement.tile)
+                .collect();
+            let zooms: BTreeSet<u8> = tiles.iter().map(|tile| tile.z).collect();
+            (tiles, zooms)
+        };
+        let level = GroundRelief { min: 0.0, max: 0.0 };
+        // MapLibre mixes zooms on flat ground only above 60° of pitch, on terrain always.
+        assert_eq!(cover(55.0, None).1.len(), 1);
+        assert!(cover(55.0, Some(level)).1.len() > 1);
+
+        let mountains = GroundRelief {
+            min: -2_000.0,
+            max: 200_000.0,
+        };
+        let (flat, _) = cover(55.0, Some(level));
+        let (raised, _) = cover(55.0, Some(mountains));
+        assert!(raised.len() > flat.len());
+        assert!(flat.iter().all(|tile| raised.contains(tile)));
+    }
+
+    #[test]
     fn steep_oriented_cover_fills_the_source_minimum_zoom() {
         let source = RasterSourceSpec::new(5, 19, 256).unwrap();
         let (tiles, _) = covered_tiles([10.4, 51.2], 5.55, -20.0, 75.0, [720.0, 480.0], source);
@@ -2921,6 +2981,7 @@ mod tests {
             camera,
             RasterSourceSpec::new(0, 19, 512).unwrap(),
             DEFAULT_MAX_VISIBLE_TILES,
+            None,
             None,
         )
         .unwrap()

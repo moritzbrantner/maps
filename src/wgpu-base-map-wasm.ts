@@ -209,6 +209,8 @@ export type MapsWgpuBaseMapRenderer = {
   setFrameBackground?(color: readonly [number, number, number, number] | null): void;
   /** Relief tiles the last frame lacked, as `"source|z|x|y"`. */
   reliefRequests?(): string[];
+  /** For `setGroundRelief`: how the last frame's terrain rises; empty without terrain. */
+  groundRelief?(): Float64Array;
   /** A decoded `raster-dem` tile: `size × size` straight RGBA. */
   uploadDemTile?(source: string, tile: MapsRasterTileId, size: number, rgba: Uint8Array): void;
   /** A tile of the style raster that terrain tiles draw. */
@@ -314,6 +316,7 @@ type MapsWgpuBaseMapWasmRenderer = {
     height: number,
   ): void;
   reliefRequests(): string[];
+  groundRelief(): Float64Array;
   uploadDemTile(
     source: string,
     z: number,
@@ -652,6 +655,10 @@ export async function loadMapsWgpuBaseMapRenderer(
           camera.width,
           camera.height,
         );
+      },
+      groundRelief() {
+        assertLive(disposed);
+        return renderer.groundRelief();
       },
       reliefRequests() {
         assertLive(disposed);

@@ -1334,6 +1334,15 @@ impl MapsWgpuBaseMapRenderer {
         self.relief.is_active()
     }
 
+    /// `[min, max]` meters by which the last frame's terrain falls and rises around the camera
+    /// center, for the tile cover (`setGroundRelief`); empty without terrain.
+    #[wasm_bindgen(js_name = groundRelief)]
+    pub fn ground_relief(&self) -> Vec<f64> {
+        self.relief
+            .ground_relief()
+            .map_or_else(Vec::new, |range| range.to_vec())
+    }
+
     /// Adds a decoded `raster-dem` tile: `size × size` straight RGBA bytes.
     #[wasm_bindgen(js_name = uploadDemTile)]
     pub fn upload_dem_tile(

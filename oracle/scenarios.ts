@@ -670,6 +670,16 @@ export const scenarios: Scenario[] = [
   {
     basemap: "vector",
     camera: { bearing: 20, center: [8.4, 46.75], pitch: 55, zoom: 8.4 },
+    capability: "tileset line and patterned fill layers under a pitched camera",
+    knownGaps: [FRAME_TIME_GAP],
+    name: "tileset-lines-pitch",
+    origin: "Tileset line layers (#322) on flat ground, beside `terrain-drape` (#352)",
+    size: MAP_SIZE,
+    steps: [],
+  },
+  {
+    basemap: "vector",
+    camera: { bearing: 20, center: [8.4, 46.75], pitch: 55, zoom: 8.4 },
     capability:
       "layers draped on 3D terrain: vector basemap, tileset lines with dashes, patterned tileset fills and GeoJSON polygons",
     knownGaps: [FRAME_TIME_GAP],
