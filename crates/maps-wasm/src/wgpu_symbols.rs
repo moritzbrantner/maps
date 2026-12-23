@@ -39,6 +39,8 @@ pub(crate) struct StyleLines<'a> {
     pub(crate) pattern_pipeline: &'a wgpu::RenderPipeline,
     pub(crate) frames: &'a wgpu::BindGroup,
     pub(crate) offsets: &'a [Option<u32>],
+    /// As `offsets`, for fills and their outlines, which are a physical pixel wide.
+    pub(crate) fill_offsets: &'a [Option<u32>],
     pub(crate) dash_atlas: &'a wgpu::BindGroup,
     pub(crate) fill_pipeline: &'a wgpu::RenderPipeline,
     pub(crate) outline_pipeline: &'a wgpu::RenderPipeline,
@@ -398,7 +400,7 @@ impl SymbolGpu {
                     first,
                     count,
                 } => {
-                    let Some(Some(offset)) = lines.offsets.get(frame as usize) else {
+                    let Some(Some(offset)) = lines.fill_offsets.get(frame as usize) else {
                         continue;
                     };
                     let (pipeline, buffer) = if matches!(draw, StyleDraw::Fills { .. }) {
