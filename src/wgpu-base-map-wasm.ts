@@ -5,6 +5,7 @@ import {
 } from "./aggregation-wasm";
 import type {
   MapsFlatRasterFrame,
+  MapsFlatRasterFog,
   MapsFlatRasterSky,
   MapsRasterRenderCamera,
   MapsRasterTileId,
@@ -202,6 +203,8 @@ export type MapsWgpuBaseMapRenderer = {
   setReliefCamera?(camera: MapsFlatRasterFrame["camera"]): void;
   /** The next frame's band above the horizon line, or `null` when none is in view. */
   setFrameSky?(sky: MapsFlatRasterSky | null): void;
+  /** The next frame's fog over the ground, or `null` for none. */
+  setFrameFog?(fog: MapsFlatRasterFog | null): void;
   /** The next frame's premultiplied background RGBA; null keeps the surface default. */
   setFrameBackground?(color: readonly [number, number, number, number] | null): void;
   /** Relief tiles the last frame lacked, as `"source|z|x|y"`. */
@@ -297,6 +300,7 @@ type MapsWgpuBaseMapWasmRenderer = {
   addSprite(json: string, rgba: Uint8Array, width: number, height: number): number;
   setFrameTime(now: number): void;
   setFrameSky(values: Float32Array): void;
+  setFrameFog(values: Float32Array): void;
   setFrameBackground(values: Float32Array): void;
   isCrossFading(): boolean;
   setReliefStyle(style: string): void;
@@ -396,6 +400,7 @@ export async function loadMapsWgpuBaseMapRenderer(
     };
     let tileDraws = new Float64Array(PACKED_TILE_DRAW_HEADER_LENGTH);
     const skyBand = new Float32Array(10);
+    const frameFog = new Float32Array(13);
     const frameBackground = new Float32Array(4);
     if (rendererOwners.get(canvas) === owner) canvas.style.opacity = "1";
 
@@ -604,7 +609,7 @@ export async function loadMapsWgpuBaseMapRenderer(
       setFrameBackground(color) {
         assertLive(disposed);
         if (!color) {
-          renderer.setFrameBackground(EMPTY_SKY);
+          renderer.setFrameBackground(NO_FRAME_EFFECT);
           return;
         }
         frameBackground.set(color);
@@ -613,11 +618,28 @@ export async function loadMapsWgpuBaseMapRenderer(
       setFrameSky(sky) {
         assertLive(disposed);
         if (!sky) {
-          renderer.setFrameSky(EMPTY_SKY);
+          renderer.setFrameSky(NO_FRAME_EFFECT);
           return;
         }
         skyBand.set([sky.horizonY, sky.horizonBlend, ...sky.skyColor, ...sky.horizonColor]);
         renderer.setFrameSky(skyBand);
+      },
+      setFrameFog(fog) {
+        assertLive(disposed);
+        if (!fog) {
+          renderer.setFrameFog(NO_FRAME_EFFECT);
+          return;
+        }
+        frameFog.set([
+          fog.centerY,
+          fog.farY,
+          fog.groundBlend,
+          fog.horizonBlend,
+          fog.opacity,
+          ...fog.fogColor,
+          ...fog.horizonColor,
+        ]);
+        renderer.setFrameFog(frameFog);
       },
       setReliefCamera(camera) {
         assertLive(disposed);
@@ -706,7 +728,7 @@ type MapsWgpuApplicationObjectFrame = Pick<
 > & { rasters?: { id: number; opacity: number; vertices: number[] }[] };
 
 const EMPTY_CIRCLES = new Float32Array(0);
-const EMPTY_SKY = new Float32Array(0);
+const NO_FRAME_EFFECT = new Float32Array(0);
 const EMPTY_ORDER = new Uint32Array(0);
 // Camera-only frames re-render the same application frame; keep its object part stable.
 const applicationObjectFrames = new WeakMap<

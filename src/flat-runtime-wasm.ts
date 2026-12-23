@@ -64,6 +64,20 @@ export type MapsFlatRasterSky = {
   skyColor: readonly [r: number, g: number, b: number, a: number];
 };
 
+/**
+ * The style's fog over flat ground, in viewport CSS pixels. Fog depth is linear in the screen
+ * height, from 0 at `centerY` to 1 at `farY` above it; the fog covers `groundBlend` to 1.
+ */
+export type MapsFlatRasterFog = {
+  centerY: number;
+  farY: number;
+  fogColor: readonly [r: number, g: number, b: number, a: number];
+  groundBlend: number;
+  horizonBlend: number;
+  horizonColor: readonly [r: number, g: number, b: number, a: number];
+  opacity: number;
+};
+
 export type MapsFlatRasterFrame = {
   camera: {
     bearing: number;
@@ -81,6 +95,8 @@ export type MapsFlatRasterFrame = {
   requests: MapsRasterTileId[];
   /** The sky band, when the camera has the horizon in view. */
   sky?: MapsFlatRasterSky | null;
+  /** The style's fog, when the camera is pitched enough for it. */
+  fog?: MapsFlatRasterFog | null;
   /** Premultiplied RGBA of a background-only style; absent keeps the surface default. */
   background?: readonly [r: number, g: number, b: number, a: number] | null;
   /**
@@ -368,7 +384,7 @@ export async function loadMapsFlatRasterRuntime(
 
 // Mirrors PACKED_FRAME_HEADER_LENGTH / PACKED_PLACEMENT_STRIDE / PACKED_TILE_STRIDE
 // in crates/maps-wasm/src/engine_scenario.rs.
-const PACKED_FRAME_HEADER_LENGTH = 53;
+const PACKED_FRAME_HEADER_LENGTH = 67;
 const PACKED_PLACEMENT_STRIDE = 12;
 const PACKED_TILE_STRIDE = 3;
 
@@ -445,6 +461,18 @@ export function decodePackedRasterFrame(packed: Float64Array): MapsFlatRasterFra
             horizonColor: [packed[44]!, packed[45]!, packed[46]!, packed[47]!],
             horizonY: packed[38]!,
             skyColor: [packed[40]!, packed[41]!, packed[42]!, packed[43]!],
+          }
+        : null,
+    fog:
+      packed[53] === 1
+        ? {
+            centerY: packed[54]!,
+            farY: packed[55]!,
+            fogColor: [packed[59]!, packed[60]!, packed[61]!, packed[62]!],
+            groundBlend: packed[56]!,
+            horizonBlend: packed[57]!,
+            horizonColor: [packed[63]!, packed[64]!, packed[65]!, packed[66]!],
+            opacity: packed[58]!,
           }
         : null,
     background: packed[48] === 1 ? [packed[49]!, packed[50]!, packed[51]!, packed[52]!] : null,
