@@ -1161,7 +1161,7 @@ export function createMapsBrowserRuntime(
           velocityTracker.record(delta.deltaX, delta.deltaY, event.timeStamp - previousTime);
         }
         scheduleCameraFrame("pan", () => {
-          terrainGesture.grab({ x: delta.previousX, y: delta.previousY });
+          terrainGesture.grab(delta);
           runtime.panBetween(delta.previousX, delta.previousY, delta.x, delta.y);
         });
         return;
@@ -1172,7 +1172,7 @@ export function createMapsBrowserRuntime(
       const deltaBearing = maxBounds ? 0 : delta.deltaBearing;
       const reason = delta.deltaZoom !== 0 ? "zoom" : deltaBearing !== 0 ? "rotate" : "pan";
       scheduleCameraFrame(reason, () => {
-        terrainGesture.grab({ x: delta.previousX, y: delta.previousY });
+        terrainGesture.grab(delta);
         if (delta.deltaX !== 0 || delta.deltaY !== 0) {
           runtime.panBetween(delta.previousX, delta.previousY, delta.x, delta.y);
         }

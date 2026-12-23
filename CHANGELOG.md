@@ -47,6 +47,9 @@
   does, at several zooms and with raised ground in view. Circles, icons and labels of
   `tilesetLayers` and application points with their labels stand on the ground. Hover, click and
   context menu find what is drawn under the pointer and report the location on the terrain.
+  Drags, pinches and scroll zooms hold the ground they grabbed at its height, without the camera
+  bobbing over hills; at the end the center is back on the ground with the camera in place, so
+  the zoom reported there can differ slightly from the last frame's.
   Projected and Canvas layers stay on the flat plane, and terrain does not hide symbols behind
   it yet.
 - A loaded vector tile replaces its parent (#352). After zooming in across a tile zoom the

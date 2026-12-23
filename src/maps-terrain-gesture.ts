@@ -12,7 +12,10 @@ type TerrainRenderer = Pick<
 >;
 
 export type MapsTerrainGesture = {
-  /** Before a gesture moves the camera about `point`: grabs the ground there, once. */
+  /**
+   * Before a gesture moves the camera: grabs the height of the ground under `point`, once. As in
+   * MapLibre, that is where the pointer has got to on the gesture's first frame.
+   */
   grab(point: Point): void;
   /**
    * Before a scroll frame zooms by `delta` about `point`: a zoom in first follows the ground the
