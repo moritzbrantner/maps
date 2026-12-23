@@ -1,29 +1,37 @@
+import { drawCanvasFrame } from "./canvas-base-frame";
+import type {
+  MapsBaseRenderer,
+  MapsBrowserRuntimeOptions,
+  MapsCanvasFlatRuntimeController,
+  MapsRelief,
+  MapsRetainedVectorBasemap,
+  MapsTerrainSurface,
+  MapsTileImageLoader,
+} from "./maps-browser-runtime-contract";
+import {
+  buildRasterTileUrl,
+  fetchMapsSprite,
+  loadDemTile,
+  loadRasterTile,
+} from "./maps-image-requests";
 import { createMapsTilesetTileReader } from "./maps-tileset-transport";
 import {
   createPersistentMapsTilesetTileReader,
   getMapsTileStore,
   type MapsTilePersistenceOptions,
-  type MapsTilePersistenceStatus,
 } from "./maps-tile-persistence";
 import { type MapsTileset } from "./maps-tileset";
 import {
   tilesetStyleTable,
-  type MapsTilesetFeature,
   type MapsTilesetLayers,
   type MapsVectorBasemapStyle,
 } from "./maps-tileset-style";
 import { decodeShortbreadTilePixels } from "./vector-tile-wasm";
 import { isMapsWebGpuAvailable, preferMapsWasmRendererModule } from "./aggregation-wasm";
-import {
-  drawPitchedShortbreadTile,
-  drawShortbreadTile,
-  needsShortbreadBitmaps,
-  paintShortbreadTile,
-} from "./shortbread-tile-paint";
+import { paintShortbreadTile } from "./shortbread-tile-paint";
 import { createMapsTerrainGesture } from "./maps-terrain-gesture";
 import type { ShortbreadTilePixels } from "./shortbread-tile-pixels";
 import { createMapsPointerGesture } from "./canvas-flat-gesture";
-import { drawCanvasFog, drawCanvasSky, premultipliedCssColor } from "./canvas-sky";
 import type { CanvasMapLinePiece } from "./canvas-map-renderer";
 import {
   createCanvasSpriteImages,
@@ -38,11 +46,6 @@ import {
   type MapsKineticPanState,
   type MapsPanVelocity,
 } from "./canvas-flat-inertia";
-import {
-  alignRasterPlacement,
-  drawCanvasRasterTile,
-  projectAffineTile,
-} from "./canvas-raster-projective";
 import { loadMapsCanvasRelief, type MapsCanvasRelief } from "./canvas-relief";
 import { loadMapsCanvasStyleLayers, type MapsCanvasStyleLayers } from "./canvas-style-layers-wasm";
 import { fadeRasterPlacements } from "./raster-tile-transition";
@@ -54,21 +57,17 @@ import {
   normalizeMapMaxZoom,
   resolveTileLayerOptions,
   type MapBounds,
-  type MapFitBoundsOptions,
   type MapViewState,
   type MapViewStateChangeReason,
-  type RasterMapStyle,
 } from "./map-display";
 import type {
   MapScreenInteractionState,
-  MapScreenMapPlaneScale,
   MapScreenRenderFrame,
 } from "./map-screen-render-frame";
 import {
   loadMapsFlatRasterRuntime,
   type MapsFlatRasterFrame,
   type MapsFlatRasterRuntime,
-  type MapsFlatRasterRuntimeConfig,
   type MapsRasterTileId,
 } from "./flat-runtime-wasm";
 import type { MapVectorRenderFrame } from "./map-render-frame";
@@ -86,13 +85,21 @@ import {
   type MapsWgpuFrameStats,
 } from "./wgpu-base-map-wasm";
 
+export type {
+  MapsBaseRenderer,
+  MapsBrowserRuntimeOptions,
+  MapsCanvasFlatRuntimeController,
+  MapsRelief,
+  MapsRendererStats,
+  MapsRetainedVectorBasemap,
+  MapsTerrainSurface,
+  MapsTileImageLoader,
+} from "./maps-browser-runtime-contract";
+
 const DEFAULT_TILE_SIZE = 256;
 const DEFAULT_SOURCE_MAX_ZOOM = 19;
 const MAX_MAP_ZOOM = 22;
 const DEVICE_LOSS_POLL_MS = 250;
-const CANVAS_PROJECTIVE_SUBDIVISIONS = 8;
-const MAP_BACKGROUND = "#f9f4ee";
-const RASTER_TILE_ACCEPT = "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
 /**
  * Default overscan of the base canvases beyond the viewport, CSS px per side. Pure pans
  * within it are presented by compositor translation of the retained frame.
@@ -109,10 +116,6 @@ const MOUSE_ROTATE_DEGREES_PER_PX = 0.8;
 const MOUSE_ROTATE_CLICK_TOLERANCE_PX = 3;
 /** A contextmenu arriving this soon after a rotate drag belongs to that drag (Windows order). */
 const CONTEXT_MENU_AFTER_ROTATE_MS = 250;
-
-type MapsCanvasFitBoundsOptions = MapFitBoundsOptions & {
-  reason?: MapViewStateChangeReason;
-};
 
 type ScreenPoint = {
   x: number;
@@ -154,201 +157,6 @@ type MapsRetainedPointTransport = {
     previous: MapsRetainedApplicationPolygons,
     next: MapsRetainedApplicationPolygons,
   ) => MapsRetainedPolygonChanges | null;
-};
-
-export type MapsBaseRenderer = "pending" | "wgpu" | "canvas2d";
-
-/**
- * Vector basemap retained on the GPU (WebGPU backend only). Rust decodes and
- * tessellates each tile once; camera frames only update per-tile uniforms. Tiles
- * are drawn above raster tiles and beneath application geometry.
- */
-export type MapsRetainedVectorBasemap = {
-  evictTile(tile: MapsRasterTileId): void;
-  setMaxZoom(maxZoom: number): void;
-  /** Style table from `createMapsVectorBasemapStyleTable`. */
-  setStyle(table: Float32Array): void;
-  /** Retains Shortbread MVT bytes for `tile`; returns the decoded feature count. */
-  uploadTile(tile: MapsRasterTileId, bytes: Uint8Array): number;
-};
-
-/** Descriptive renderer observations for inspection tooling; not a correctness contract. */
-export type MapsRendererStats = Partial<MapsWgpuFrameStats> & {
-  backend: MapsBaseRenderer;
-  /** Main-thread time of the last base render call (encode + submit), ms. */
-  lastRenderMs: number;
-  /** Full base renders since the runtime started. */
-  renders: number;
-  /** Camera frames presented by translating the retained render instead. */
-  translatedFrames: number;
-  tileset?: {
-    descriptor: MapsTileset;
-    requests: number;
-    decodes: number;
-    bucketBuilds: number;
-    cacheReuses: number;
-    retainedTiles: number;
-    retainedBytes: number;
-    switchMs: number | null;
-    state: string;
-    error: string | null;
-    /** Present while this Map View opted in to `tilePersistence`. */
-    persistence?: MapsTilePersistenceStatus;
-  };
-};
-
-export type MapsCanvasFlatRuntimeController = {
-  /** End browser navigation when a layer takes gesture ownership. */
-  cancelNavigation(): void;
-  fitBounds(bounds: MapBounds, options?: MapsCanvasFitBoundsOptions): void;
-  /**
-   * Presents a camera change scheduled for the next animation frame now (`setViewState`,
-   * gestures), so a following read sees it. Reads report the presented frame otherwise.
-   */
-  flushCameraFrame(): void;
-  /**
-   * Animated `flyTo` (#433) on MapLibre's flight trajectory, presented one camera frame per
-   * animation frame with `onViewStateChange(…, "fly-to")`. `durationMs` overrides the
-   * speed-derived duration (`0` jumps); prefers-reduced-motion jumps. A later camera command,
-   * user pan/zoom/rotate or disposal ends the flight where it is.
-   */
-  flyTo(viewState: MapViewState, options?: { durationMs?: number }): void;
-  getBaseRenderer(): MapsBaseRenderer;
-  getRendererStats(): MapsRendererStats;
-  /** The GPU-retained vector basemap, or `null` without the WebGPU backend. */
-  getRetainedVectorBasemap(): MapsRetainedVectorBasemap | null;
-  getViewState(): MapViewState;
-  getVisibleBounds(): MapBounds;
-  /** Whether the current camera sees the whole world, so a location can repeat across world copies. */
-  getVisibleSpansFullWorld(): boolean;
-  getVisibleTiles(): MapsRasterTileId[];
-  /**
-   * The screen-to-map-plane scale at a screen point under a pitched camera, for picking line
-   * widths on the map plane as MapLibre does (#386); `null` without pitch.
-   */
-  mapPlaneScale?(x: number, y: number): MapScreenMapPlaneScale | null;
-  project(coordinates: [longitude: number, latitude: number]): { x: number; y: number };
-  projectPacked(coordinates: Float64Array): Float64Array;
-  /**
-   * The rendered features of Tileset `circle` and `symbol` style layers at a viewport point
-   * (CSS px), topmost first, as Rust placed and drew them in the last frame (#346), on the
-   * WebGPU backend or the Canvas2D fallback alike.
-   */
-  queryRenderedFeatures(
-    point: { x: number; y: number },
-    layers: readonly string[],
-  ): MapsTilesetFeature[];
-  renderApplicationFrame(
-    frame: MapScreenRenderFrame<unknown>,
-    interaction?: MapScreenInteractionState,
-  ): boolean;
-  /**
-   * Draws a vector frame of points (#155), polygons (#196), lines and flows (#195) from
-   * GPU-retained geometry: Rust lowers longitude/latitude once and camera frames only
-   * update uniforms. Labeled circles are retained too; the caller draws their labels
-   * (#204). Returns `false` when the frame or backend cannot use the retained path; the
-   * caller then projects it.
-   */
-  renderRetainedApplicationPoints(
-    frame: MapVectorRenderFrame<unknown>,
-    interaction: MapScreenInteractionState,
-    size: { width: number; height: number },
-  ): boolean;
-  /** Whether retained points are drawn by the live renderer; camera frames then need no layer work. */
-  isRetainedApplicationPointsActive(): boolean;
-  /** What Canvas patterns are drawn from (#350), `null` until the sprite is decoded. */
-  getCanvasPatternSource(): CanvasMapPatternSource | null;
-  setViewState(viewState: MapViewState, reason?: MapViewStateChangeReason): void;
-  /** Called when the base renderer changes, e.g. WebGPU device loss falls back to Canvas. */
-  subscribeBaseRenderer(listener: (renderer: MapsBaseRenderer) => void): () => void;
-  unproject(x: number, y: number): [longitude: number, latitude: number];
-  /**
-   * 3D terrain as the last frame drew it (#352), or `null` on flat ground. `project` and
-   * `unproject` above stay on the flat map plane at the height of the camera center.
-   */
-  terrain(): MapsTerrainSurface | null;
-};
-
-export type MapsTerrainSurface = {
-  /** Where a viewport point (CSS px) meets the ground; `null` where it shows none. */
-  unproject(x: number, y: number): [longitude: number, latitude: number] | null;
-  /** Viewport points of packed `longitude, latitude` pairs on the ground; NaN when behind. */
-  projectPacked(coordinates: Float64Array): Float64Array;
-};
-
-/**
- * Relief of a MapLibre style (#324): the style JSON the renderer reads its `raster-dem`
- * sources, `hillshade` layers and `terrain` from, and every raster source's tile template.
- */
-export type MapsRelief = {
-  style: string;
-  sources: Record<string, { dem: boolean; url: string }>;
-};
-
-/** A runtime-owned decoder for tile images; Rust still owns scheduling and tile identity. */
-export type MapsTileImageLoader = {
-  /** Rust validates and enforces the decoded-image retention and load budgets. */
-  limits?: MapsFlatRasterRuntimeConfig["limits"];
-  load(url: string, tile: MapsRasterTileId, signal: AbortSignal): Promise<ImageBitmap>;
-  dispose(): void;
-};
-
-export type MapsBrowserRuntimeOptions = {
-  /** Source, bounds and WASM identity are fixed for this host lifetime. */
-  mapStyle: RasterMapStyle;
-  tileset?: MapsTileset;
-  tilesetStyle?: MapsVectorBasemapStyle;
-  /** MapLibre `circle`/`symbol` layers drawn over the Tileset, supported by flatRuntime="maps" only. */
-  tilesetLayers?: MapsTilesetLayers;
-  /**
-   * Opt in to keeping downloaded Tileset bytes in browser Cache Storage across sessions.
-   * Off by default: without it a Map View never writes to origin storage.
-   */
-  tilePersistence?: boolean | MapsTilePersistenceOptions;
-  /**
-   * The map style's `sprite` (#323): a URL whose `[@2x].json` index and `.png` sheet hold
-   * the images `fill-pattern` and `line-pattern` name, for tileset layers and GeoJSON shapes alike.
-   */
-  sprite?: string;
-  /**
-   * The map style's relief (#324): `hillshade` layers on `raster-dem` sources and `terrain`,
-   * drawn by the WebGPU renderer.
-   */
-  relief?: MapsRelief;
-  /** The style's `sky` as JSON (`{"sky": ...}`), or undefined for none. */
-  sky?: string;
-  /** The style's constant background as JSON, or undefined for the surface default. */
-  background?: string;
-  tileLimits?: MapsFlatRasterRuntimeConfig["limits"];
-  createTileImageLoader?: () => MapsTileImageLoader;
-  maxBounds?: MapBounds;
-  maxZoom?: number;
-  /** Prepare Map Layers before presenting a changed Rust camera. */
-  onCameraFrame?: () => void;
-  /** 3D terrain was drawn: what stands on it can be placed against this frame. */
-  onTerrainFrame?: () => void;
-  /**
-   * A context menu that is not part of a rotate drag, delivered on release like MapLibre.
-   * `client` is the viewport point, `position` the map-relative one.
-   */
-  onContextMenu?: (context: {
-    client: { x: number; y: number };
-    coordinates: [longitude: number, latitude: number];
-    position: { x: number; y: number };
-  }) => void;
-  onControllerReady?: (controller: MapsCanvasFlatRuntimeController | null) => void;
-  onError?: (error: unknown) => void;
-  onReady?: () => void;
-  onViewStateChange: (viewState: MapViewState, reason: MapViewStateChangeReason) => void;
-  /**
-   * CSS px the base canvases extend beyond the viewport on every side (default 128, 0
-   * disables). With it, pure pans are presented by translating the retained frame
-   * instead of re-rendering. The host positions/sizes the canvases and clips their
-   * parent; measure the map container, not the base canvas, for viewport geometry.
-   */
-  renderMargin?: number;
-  viewState: MapViewState;
-  wasmPackage?: string;
 };
 
 type MouseRotation = {
@@ -2907,191 +2715,6 @@ function frameViewState(frame: MapsFlatRasterFrame): MapViewState {
   }
 
   return viewState;
-}
-
-async function loadRasterTile(url: string, signal: AbortSignal) {
-  const response = await fetch(url, {
-    headers: {
-      Accept: RASTER_TILE_ACCEPT,
-    },
-    signal,
-  });
-  if (!response.ok) {
-    throw new Error(`raster tile request failed with HTTP ${response.status}: ${url}`);
-  }
-
-  return createImageBitmap(await response.blob());
-}
-
-/**
- * A `raster-dem` tile's pixels as MapLibre's `RasterDEMTileSource` reads them: decoded without
- * color-space conversion or premultiplication, then read back through a 2D canvas.
- */
-async function loadDemTile(url: string, signal: AbortSignal) {
-  const response = await fetch(url, { headers: { Accept: RASTER_TILE_ACCEPT }, signal });
-  if (!response.ok) {
-    throw new Error(`raster-dem tile request failed with HTTP ${response.status}: ${url}`);
-  }
-  const image = await createImageBitmap(await response.blob(), {
-    colorSpaceConversion: "none",
-    premultiplyAlpha: "none",
-  });
-  try {
-    if (image.width !== image.height) throw new Error(`raster-dem tile is not square: ${url}`);
-    const canvas = new OffscreenCanvas(image.width, image.height);
-    const context = canvas.getContext("2d", { willReadFrequently: true });
-    if (!context) throw new Error("raster-dem: no 2D canvas to read the tile");
-    context.drawImage(image, 0, 0);
-    const pixels = context.getImageData(0, 0, image.width, image.height).data;
-    return {
-      rgba: new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength),
-      size: image.width,
-    };
-  } finally {
-    image.close();
-  }
-}
-
-/**
- * MapLibre's `loadSprite` for one sprite URL: `<url>@2x` on high-density screens, its `.json`
- * index and its `.png` sheet read back as straight-alpha RGBA through a 2D canvas, as
- * MapLibre reads sprite pixels.
- */
-async function fetchMapsSprite(url: string) {
-  const format = (globalThis.devicePixelRatio || 1) > 1 ? "@2x" : "";
-  const resource = (extension: string) => {
-    const parsed = new URL(url, globalThis.location?.href);
-    parsed.pathname += `${format}${extension}`;
-    return parsed.toString();
-  };
-  const [index, sheet] = await Promise.all([fetch(resource(".json")), fetch(resource(".png"))]);
-  if (!index.ok) throw new Error(`sprite ${resource(".json")}: HTTP ${index.status}`);
-  if (!sheet.ok) throw new Error(`sprite ${resource(".png")}: HTTP ${sheet.status}`);
-  const json = await index.text();
-  const bitmap = await createImageBitmap(await sheet.blob());
-  try {
-    const { height, width } = bitmap;
-    const context = new OffscreenCanvas(width, height).getContext("2d", {
-      willReadFrequently: true,
-    });
-    if (!context) throw new Error("sprite: no 2D canvas to read the sheet");
-    context.drawImage(bitmap, 0, 0);
-    const pixels = context.getImageData(0, 0, width, height).data;
-    return {
-      height,
-      json,
-      rgba: new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength),
-      width,
-    };
-  } finally {
-    bitmap.close();
-  }
-}
-
-function buildRasterTileUrl(url: string, tile: MapsRasterTileId) {
-  return url
-    .replaceAll("{z}", String(tile.z))
-    .replaceAll("{x}", String(tile.x))
-    .replaceAll("{y}", String(tile.y))
-    .replaceAll("{s}", "a");
-}
-
-function drawCanvasFrame(
-  canvas: HTMLCanvasElement,
-  images: Map<string, ImageBitmap>,
-  frame: MapsFlatRasterFrame,
-  margin: number,
-  viewportOnly: boolean,
-  basemap: {
-    style: MapsVectorBasemapStyle | undefined;
-    tile(key: string): ShortbreadTilePixels | null;
-  },
-  drawRelief: (
-    context: CanvasRenderingContext2D,
-    devicePixelRatio: number,
-    subdivisions: number,
-  ) => void,
-) {
-  const context = canvas.getContext("2d");
-  if (!context) return 0;
-
-  const ratio = Math.max(1, window.devicePixelRatio || 1);
-  // The render camera maps into the whole surface: the viewport grown by `margin`.
-  const viewport = {
-    height: frame.camera.height + 2 * margin,
-    width: frame.camera.width + 2 * margin,
-  };
-  context.setTransform(ratio, 0, 0, ratio, 0, 0);
-  // A translucent background must not accumulate over the previous frame.
-  if (frame.background) context.clearRect(0, 0, viewport.width, viewport.height);
-  context.fillStyle = frame.background ? premultipliedCssColor(frame.background) : MAP_BACKGROUND;
-  context.fillRect(0, 0, viewport.width, viewport.height);
-  if (frame.sky) drawCanvasSky(context, frame.sky, viewport.width, margin);
-
-  const subdivisions = frame.camera.pitch === 0 ? 1 : CANVAS_PROJECTIVE_SUBDIVISIONS;
-  let drawnTiles = 0;
-  // The settled frame after a motion is not `viewportOnly` and draws every tile's geometry.
-  const bitmapsOnly =
-    viewportOnly &&
-    needsShortbreadBitmaps(
-      frame.placements.flatMap((placement) =>
-        placement.visible === false ? [] : (basemap.tile(placement.tile.key) ?? []),
-      ),
-      frame.camera.pitch !== 0,
-    );
-  for (const placement of frame.placements) {
-    // Margin-only tiles exist for translation; a viewport-only render skips them.
-    if (viewportOnly && placement.visible === false) continue;
-    const image = images.get(placement.tile.key);
-    if (!image) continue;
-    // A decoded basemap tile draws its geometry; a fading one uses its bitmap.
-    const vectorTile =
-      !bitmapsOnly && (placement.opacity ?? 1) === 1 ? basemap.tile(placement.tile.key) : null;
-    const corners =
-      vectorTile && frame.camera.pitch === 0
-        ? projectAffineTile(placement, frame.renderCamera, viewport)
-        : null;
-    if (
-      vectorTile &&
-      (corners
-        ? drawShortbreadTile(context, vectorTile, corners, ratio, basemap.style)
-        : drawPitchedShortbreadTile(
-            context,
-            vectorTile,
-            placement,
-            frame.renderCamera,
-            viewport,
-            ratio,
-            basemap.style,
-          ))
-    ) {
-      drawnTiles += 1;
-      continue;
-    }
-    context.globalAlpha = placement.opacity ?? 1;
-    if (
-      drawCanvasRasterTile(
-        context,
-        image,
-        // As on WebGPU: only raster tiles, and only at rest, snap to the pixel grid.
-        viewportOnly || basemap.tile(placement.tile.key)
-          ? placement
-          : alignRasterPlacement(placement, frame.renderCamera),
-        frame.renderCamera,
-        viewport,
-        ratio,
-        subdivisions,
-      )
-    ) {
-      drawnTiles += 1;
-    }
-    context.globalAlpha = 1;
-  }
-  drawRelief(context, ratio, subdivisions);
-  // Layers above the basemap have their own canvas on top, so the fog does not reach them.
-  if (frame.fog) drawCanvasFog(context, frame.fog, viewport.width, margin);
-
-  return drawnTiles;
 }
 
 /** Sizes the backing store to the CSS box; returns whether it changed (and was cleared). */
