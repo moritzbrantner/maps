@@ -27,6 +27,8 @@
   every tile into a bitmap with lines twice as wide and then stretched it between zooms.
   Without pitch it now draws the tile's geometry into the frame, so lines keep their CSS px
   width and stay sharp; pitched and fading tiles still use the bitmap, at the right width.
+  While the camera zooms or turns over dense tiles the bitmaps stand in, and the exact lines
+  return when it rests.
   GeoJSON `linePattern` lines repeat at MapLibre's period on Canvas (the repeat was up to 11%
   short), and patterns and dashes restart in every GeoJSON tile, as they already did on
   WebGPU. At rest, raster tiles sit on the pixel grid as MapLibre places them. Pitched and

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { drawShortbreadTile, paintShortbreadTile } from "./shortbread-tile-paint";
+import { drawShortbreadTile, needsShortbreadBitmaps, paintShortbreadTile } from "./shortbread-tile-paint";
 import type { ShortbreadTilePixels, TilePixel } from "./shortbread-tile-pixels";
 import { getShortbreadClassStyle } from "./maps-tileset-style";
 
@@ -160,6 +160,18 @@ describe("Canvas Tileset basemap painting", () => {
     const [rightX] = clip(-210.17 + 600.3);
     expect(leftX! + leftWidth!).toBeCloseTo(rightX!, 9);
     expect(rightX! * 2).toBeCloseTo(Math.round(rightX! * 2), 9);
+  });
+
+  test("asks for bitmaps in motion once the visible tiles hold too much geometry", () => {
+    const tile = (lines: number): ShortbreadTilePixels => ({
+      lines: Array.from({ length: lines }, (_, index) => street(index)),
+      polygons: [{ kind: "land", rings: [square(0, 0, 10)], sourceKind: null }],
+    });
+    expect(needsShortbreadBitmaps([])).toBe(false);
+    expect(needsShortbreadBitmaps([tile(1_000), tile(1_000)])).toBe(false);
+    // Each tile alone fits; together they pass 60,000 vertices.
+    expect(needsShortbreadBitmaps([tile(16_000)])).toBe(false);
+    expect(needsShortbreadBitmaps([tile(16_000), tile(16_000)])).toBe(true);
   });
 
   test("refuses a tile without a finite place on screen", () => {
