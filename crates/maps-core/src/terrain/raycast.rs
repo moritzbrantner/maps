@@ -84,12 +84,10 @@ impl ReliefPlanner {
             ],
         );
         let camera = transform.camera;
-        (w > 0.0).then(|| {
-            [
-                (clip_x / w + 1.0) / 2.0 * camera.width,
-                (1.0 - clip_y / w) / 2.0 * camera.height,
-            ]
-        })
+        (w > 0.0).then_some([
+            (clip_x / w + 1.0) / 2.0 * camera.width,
+            (1.0 - clip_y / w) / 2.0 * camera.height,
+        ])
     }
 
     /// The first point where the ray through a viewport point (CSS px) enters the terrain of
