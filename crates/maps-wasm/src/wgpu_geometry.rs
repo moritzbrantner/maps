@@ -1556,12 +1556,10 @@ fn for_each_fill_outline_vertex(
     let window = |t: f64| {
         let point = at(t);
         let [x, y, w] = clip_position(space, point.x, point.y);
-        (w > 0.0).then(|| {
-            (
-                [(x / w + 1.0) * 0.5 * width, (1.0 - y / w) * 0.5 * height],
-                w,
-            )
-        })
+        (w > 0.0).then_some((
+            [(x / w + 1.0) * 0.5 * width, (1.0 - y / w) * 0.5 * height],
+            w,
+        ))
     };
     let (Some((a, _)), Some((b, _))) = (window(0.0), window(1.0)) else {
         return Ok(());
