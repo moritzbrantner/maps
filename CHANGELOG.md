@@ -4,6 +4,12 @@
 
 ### Minor Changes
 
+- `styles.css` and `styles.full.css` no longer override the consuming app's Tailwind classes,
+  whichever is imported first (#549). The package's utilities are in the sublayer
+  `components.maps-utilities` and its theme values in `theme.maps`; both used to share the app's
+  `utilities` and `theme` layers. A workaround that imports the Maps stylesheet first still works
+  and can be removed. Feature popups and tooltips take the app's `--popover` and
+  `--popover-foreground` colors when it defines them, so they are readable in dark mode.
 - More Convenience Maps and Map Layers run on `flatRuntime="maps"` (#176 C). `PointMap`,
   `BubbleMap`, `FlowMap` and `GeoJsonMap` (and their `Flat*` variants, including
   `FlatGeoJsonMap`) take an optional `flatRuntime` prop; MapLibre stays the default. On the

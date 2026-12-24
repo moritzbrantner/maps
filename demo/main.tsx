@@ -2,9 +2,11 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import "@moritzbrantner/ui/atlas/styles.css";
-import "@moritzbrantner/ui/component-sources.css";
+// The UI component utilities share the `utilities` layer with the workbench's own, so they load
+// first; Maps' stylesheet declares the layer order before both.
 import "../styles.css";
+import "@moritzbrantner/ui/component-sources.css";
+import "@moritzbrantner/ui/atlas/styles.css";
 import "./styles.css";
 import "./showcase.css";
 import "./showcase-stage.css";
