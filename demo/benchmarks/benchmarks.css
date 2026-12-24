@@ -342,6 +342,7 @@ body {
 }
 
 .bench__data {
+  overflow-x: auto;
   font-size: 12px;
   margin-top: 6px;
 }

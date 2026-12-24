@@ -4,11 +4,32 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#101c20" />
-    <meta name="description" content="Explore the first-party Maps engine: Rust camera and tile scheduling, WebGPU rendering, PMTiles, and spatial clustering." />
-    <title>Maps · First-party engine</title>
+    <title>Maps · React map library with a Rust engine</title>
+    <meta name="description" content="A React map library with its own engine, written in Rust. Try it on a live map of Liechtenstein: move, tilt, and load up to 100,000 points." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Maps" />
+    <meta property="og:title" content="Maps · React map library with a Rust engine" />
+    <meta property="og:description" content="A React map library with its own engine, written in Rust. Try it on a live map of Liechtenstein: move, tilt, and load up to 100,000 points." />
+    <meta property="og:url" content="https://moritzbrantner.github.io/maps/" />
+    <meta property="og:image" content="https://moritzbrantner.github.io/maps/preview.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A street and terrain map of Liechtenstein drawn by the Maps engine" />
+    <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main class="engine-loading" role="status">
+        <p>Maps is a React map library with its own engine, written in Rust. Loading Maps engine…</p>
+        <noscript>
+          <p>
+            This page needs JavaScript. The source and documentation are
+            <a href="https://github.com/moritzbrantner/maps">on GitHub</a>.
+          </p>
+        </noscript>
+      </main>
+    </div>
     <script type="module" src="/demo/engine-main.tsx"></script>
   </body>
 </html>
