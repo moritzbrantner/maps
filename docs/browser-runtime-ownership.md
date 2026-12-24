@@ -4,6 +4,25 @@
 is its React lifecycle adapter, not the input/frame engine. The host and native
 layer preparation bundle without a runtime import of React or React DOM.
 
+## Modules
+
+| Module | Owns |
+| --- | --- |
+| `maps-browser-runtime.ts` | Host lifecycle, committed configuration, the controller, renderer choice |
+| `maps-browser-runtime-contract.ts` | The option, controller and observation types; no code |
+| `maps-base-surface.ts` | Canvas margin, backing stores and the compositor translation |
+| `maps-camera-motion.ts` | Camera frame scheduling: queued commands, scroll zoom, kinetic pans, flights |
+| `maps-camera-input.ts` | Pointer, wheel and context-menu listeners, turned into camera commands |
+| `maps-frame-presenter.ts` | Planning and rendering a frame, translated pans, renderer failure and retry |
+| `maps-base-tiles.ts` | Fetching, decoding and holding raster and Tileset tiles, source switches |
+| `maps-relief-tiles.ts` | DEM and terrain raster tiles, and the ground the tile cover is planned for |
+| `maps-style-layers.ts` | Which backend holds Tileset style layers, and their glyphs and sprite |
+| `maps-application-geometry.ts` | Projected and GPU-retained application geometry |
+| `maps-image-requests.ts`, `canvas-base-frame.ts` | Image fetches, and one frame of the Canvas fallback |
+
+The presenter is the only module that renders. The others ask it to, by marking pixels stale or
+by reporting that a plan changed, so an animation frame never renders twice.
+
 ## Ownership and lifetime
 
 Rust remains authoritative for camera, projection, constraints, tile identity,
