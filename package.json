@@ -152,6 +152,7 @@
   },
   "devDependencies": {
     "@moenarch/editor-core": "github:moritzbrantner/editor-core#5bfcb28a8532a4eb4084e9397b4faad9f9db9277",
+    "@moritzbrantner/github-pages-template": "git+https://github.com/moritzbrantner/github-pages-template.git#62d42a3cfb6522a5ef77277f733e28a2b6528b82",
     "@moritzbrantner/timeline-editor": "git+https://github.com/moritzbrantner/timeline-editor.git#13bce9879d5e21be61cf98d90f37d3cd99d037e4",
     "@moritzbrantner/ui": "github:moritzbrantner/ui#6b0d9688b6289134d80a71fc11efcf20e821da22",
     "@playwright/test": "1.66.1",
@@ -212,6 +213,7 @@
     "vite": "8.4.4"
   },
   "trustedDependencies": [
+    "@moritzbrantner/github-pages-template",
     "@moritzbrantner/timeline-editor",
     "mobile-analysis"
   ]
