@@ -111,7 +111,10 @@ async function mapRegion(page: Page) {
     const left = Math.max(map.left, 0);
     const right = Math.min(map.right, innerWidth);
     const top = Math.max(map.top, 0);
-    const bottom = Math.min(map.bottom, innerHeight, hint.top);
+    // On a phone the hint is at the top of the map and the panel is below it.
+    const hintAtTop = hint.top < map.top + map.height / 2;
+    const bottom = Math.min(map.bottom, innerHeight, hintAtTop ? Infinity : hint.top);
+    if (panel.top >= map.bottom) return { left, top: Math.max(top, hint.bottom), right, bottom };
     const panelSpansMap = panel.width > (right - left) * 0.6;
     return {
       left: panelSpansMap ? left : Math.max(left, panel.right),

@@ -96,14 +96,14 @@ export function FeaturesPage() {
             <span />
           </span>
           <div>
-            <p className="engine-kicker">@moritzbrantner/maps · First-party</p>
+            <p className="engine-kicker">React map library with its own engine</p>
             <h1>Maps features</h1>
           </div>
         </div>
         <nav aria-label="Site navigation" className="engine-nav">
           <a href={`${import.meta.env.BASE_URL}engine/`}>Engine</a>
           <a href={`${import.meta.env.BASE_URL}stats/`}>Stats</a>
-          <a href={`${import.meta.env.BASE_URL}benchmarks/`}>Benchmark evidence</a>
+          <a href={`${import.meta.env.BASE_URL}benchmarks/`}>Benchmarks</a>
           <a href={REPOSITORY_URL}>Source ↗</a>
         </nav>
       </header>
@@ -128,7 +128,11 @@ export function FeaturesPage() {
             ))}
             {comingFeatures.map((item) => (
               <li key={item.label} className="features-coming">
-                {item.label} <small>coming (#{item.issue})</small>
+                {item.label}{" "}
+                <small>
+                  no example here yet (
+                  <a href={`${REPOSITORY_URL}/issues/${item.issue}`}>#{item.issue}</a>)
+                </small>
               </li>
             ))}
           </ul>
