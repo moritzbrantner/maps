@@ -35,6 +35,12 @@ mod vector_basemap_layout;
     target_os = "unknown",
     feature = "wgpu-base-map"
 ))]
+mod wgpu_application;
+#[cfg(all(
+    target_arch = "wasm32",
+    target_os = "unknown",
+    feature = "wgpu-base-map"
+))]
 mod wgpu_base_map;
 #[cfg(all(
     target_arch = "wasm32",
@@ -63,6 +69,12 @@ mod wgpu_heat_raster;
     target_os = "unknown",
     feature = "wgpu-base-map"
 ))]
+mod wgpu_layer_pass;
+#[cfg(all(
+    target_arch = "wasm32",
+    target_os = "unknown",
+    feature = "wgpu-base-map"
+))]
 mod wgpu_mipmaps;
 #[cfg(all(
     target_arch = "wasm32",
@@ -70,6 +82,12 @@ mod wgpu_mipmaps;
     feature = "wgpu-base-map"
 ))]
 mod wgpu_patterns;
+#[cfg(all(
+    target_arch = "wasm32",
+    target_os = "unknown",
+    feature = "wgpu-base-map"
+))]
+mod wgpu_raster_tiles;
 #[cfg(all(
     target_arch = "wasm32",
     target_os = "unknown",
@@ -87,6 +105,18 @@ mod wgpu_retained;
     target_os = "unknown",
     feature = "wgpu-base-map"
 ))]
+mod wgpu_retained_points;
+#[cfg(all(
+    target_arch = "wasm32",
+    target_os = "unknown",
+    feature = "wgpu-base-map"
+))]
+mod wgpu_retained_polygons;
+#[cfg(all(
+    target_arch = "wasm32",
+    target_os = "unknown",
+    feature = "wgpu-base-map"
+))]
 mod wgpu_sky;
 #[cfg(all(
     target_arch = "wasm32",
@@ -94,6 +124,12 @@ mod wgpu_sky;
     feature = "wgpu-base-map"
 ))]
 mod wgpu_symbols;
+#[cfg(all(
+    target_arch = "wasm32",
+    target_os = "unknown",
+    feature = "wgpu-base-map"
+))]
+mod wgpu_vector_basemap;
 #[cfg(test)]
 mod work_complexity;
 

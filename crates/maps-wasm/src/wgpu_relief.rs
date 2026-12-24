@@ -17,8 +17,8 @@ use web_sys::ImageBitmap;
 
 use crate::retained_frame::LocalFrame;
 use crate::terrain_drape::{overlaps, relative_square, terrain_tile_frame};
-use crate::wgpu_base_map::STENCIL_FORMAT;
 use crate::wgpu_geometry::fog_paint;
+use crate::wgpu_layer_pass::STENCIL_FORMAT;
 use crate::wgpu_mipmaps::{MipmapGenerator, mip_level_count};
 
 const PREPARE_SHADER: &str = include_str!("shaders/hillshade_prepare.wgsl");
