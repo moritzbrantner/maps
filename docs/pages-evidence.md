@@ -17,7 +17,7 @@ non-authoritative reference lab rather than the homepage. Maps consumes
 `moritzbrantner/github-pages-template` only for the standardized `/stats/` and
 `/evidence/` routes.
 
-The Pages build pins the template to an exact Git commit and runs it in `--augment` mode after the normal Vite build. The template therefore cannot replace Maps domain behavior or renderer logic.
+The template is a dev dependency pinned to an exact Git commit in `package.json`. The Pages build runs it in `--augment` mode after the normal Vite build. The template therefore cannot replace Maps domain behavior or renderer logic.
 
 ## Evidence sources
 

@@ -4,6 +4,8 @@
     "name": "Maps",
     "repository": "moritzbrantner/maps",
     "basePath": "/maps/",
+    "icon": "/maps/favicon.svg",
+    "image": "https://moritzbrantner.github.io/maps/preview.jpg",
     "kicker": "Map engine and React map library",
     "description": "Map building blocks and first-party map-engine foundations with Rust-owned geographic semantics and replaceable rendering backends."
   },
@@ -15,10 +17,6 @@
     {
       "label": "Features",
       "href": "/maps/features/"
-    },
-    {
-      "label": "Demo",
-      "href": "/maps/"
     },
     {
       "label": "Benchmarks",
