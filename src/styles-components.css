@@ -270,7 +270,10 @@
 
   .mb-maps__feature-tooltip,
   .mb-maps__feature-popup {
-    @apply absolute max-w-[min(18rem,calc(100%-1rem))] border border-slate-900/10 bg-white text-sm text-slate-950 shadow-[0_16px_40px_rgb(15_23_42_/_0.18)];
+    @apply absolute max-w-[min(18rem,calc(100%-1rem))] border border-slate-900/10 text-sm shadow-[0_16px_40px_rgb(15_23_42_/_0.18)];
+    /* The application's popover colors where it has them, so its own text colors stay readable. */
+    background-color: var(--popover, var(--color-white));
+    color: var(--popover-foreground, var(--color-slate-950));
     transform: translate(-50%, -100%);
   }
 

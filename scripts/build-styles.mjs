@@ -17,6 +17,9 @@ const entries = [
     sourceFileName: "styles.full.css",
   },
 ];
+// Shipped as one statement. The minifier splits it around the first block, and a consumer's Vite
+// or Tailwind build then moves the parts to the top, which puts `utilities` below `components`.
+const layerOrder = "@layer properties, theme, base, components, utilities;";
 const tempDir = path.join(rootDir, ".style-build");
 const mapLibreSourcePath = path.join(
   rootDir,
@@ -59,10 +62,10 @@ for (const entry of entries) {
     throw new Error(`Style build did not emit a CSS asset for ${entry.sourceFileName}.`);
   }
 
-  const css = readFileSync(cssPath, "utf8");
+  const css = readFileSync(cssPath, "utf8").replace(/@layer [\w\s,-]+;/g, "");
   writeFileSync(
     outputPath,
-    `/* Generated from src/${entry.sourceFileName}. Run \`bun run build:styles\` after editing package styles. */\n@import "./maplibre.css";\n${css}`,
+    `/* Generated from src/${entry.sourceFileName}. Run \`bun run build:styles\` after editing package styles. */\n${layerOrder}\n@import "./maplibre.css";\n${css}`,
   );
 }
 

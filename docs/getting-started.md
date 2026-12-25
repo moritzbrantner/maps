@@ -49,6 +49,12 @@ The package stylesheet is compiled CSS and includes MapLibre GL CSS. Consumers d
 not need to run Tailwind over `@moritzbrantner/maps/styles.css`. The default
 stylesheet does not include Tailwind preflight/global reset.
 
+The import order does not matter. The package keeps its Tailwind utilities below
+the `utilities` layer, so an app's own classes, such as `xl:sticky`, win.
+
+Popups and tooltips use the app's `--popover` and `--popover-foreground` colors
+when they are defined, and dark text on white otherwise.
+
 If an app relied on the legacy reset from earlier package styles, import the
 compatibility stylesheet instead:
 
