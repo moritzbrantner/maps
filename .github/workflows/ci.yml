@@ -20,7 +20,14 @@ jobs:
   changes:
     name: Validation scope
     runs-on: ubuntu-26.04
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
     outputs:
+      # The pull request run that already validated this tree (push only), else empty.
+      validated-run: ${{ steps.validated.outputs.run-id }}
       browser: ${{ steps.scope.outputs.browser }}
       security: ${{ steps.scope.outputs.security }}
       allow-skipped: ${{ steps.scope.outputs.allow-skipped }}
@@ -28,10 +35,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      # `main` only takes up-to-date branches, so a merge leaves the tree its pull request was
+      # green for. Any doubt or API error leaves the output empty, and everything runs.
+      - id: validated
+        name: Find the pull request run that validated this tree
+        if: ${{ github.event_name == 'push' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id=$(bash scripts/validated-pull-request.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA") || run_id=
+          echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
+          if [ -n "$run_id" ]; then
+            echo "This tree was validated by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id; nothing is run again." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - id: scope
         name: Preserve conditional validation policy
         env:
           EVENT_NAME: ${{ github.event_name }}
+          VALIDATED_RUN: ${{ steps.validated.outputs.run-id }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         shell: python
@@ -60,7 +81,10 @@ jobs:
               security = event == "pull_request" and any(path in [
                   "package.json", "bun.lock", ".github/workflows/security.yml", ".github/workflows/ci.yml"
               ] for path in paths)
-          skipped = []
+          validated = bool(os.environ["VALIDATED_RUN"])
+          if validated:
+              browser = security = False
+          skipped = ["fast-validation", "rust-validation", "git-install-validation"] if validated else []
           if event != "workflow_dispatch":
               skipped.extend([
                   "wasm-package-validation", "package-validation",
@@ -76,6 +100,8 @@ jobs:
               print(f"allow-skipped={json.dumps(skipped)}", file=output)
 
   fast-validation:
+    needs: changes
+    if: ${{ needs.changes.outputs.validated-run == '' }}
     name: Fast Validation
     permissions:
       contents: read
@@ -92,6 +118,8 @@ jobs:
       unit_test_command: bun run test
 
   rust-validation:
+    needs: changes
+    if: ${{ needs.changes.outputs.validated-run == '' }}
     name: Rust Validation
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -126,6 +154,8 @@ jobs:
           bun run verify:rust
 
   git-install-validation:
+    needs: changes
+    if: ${{ needs.changes.outputs.validated-run == '' }}
     name: Git Install Validation
     runs-on: ubuntu-26.04
     timeout-minutes: 30
