@@ -1,5 +1,7 @@
 .maps-benchmarks {
   display: grid;
+  /* Wide tables scroll inside their frame; they must not widen the page. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 24px;
   width: min(1480px, calc(100% - 44px));
   min-height: 100vh;
@@ -144,10 +146,13 @@
 .maps-benchmarks__results,
 .maps-benchmarks__previews {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
 .maps-benchmarks__table-wrap {
+  /* Contains the visually hidden column label, which otherwise widens the page. */
+  position: relative;
   overflow-x: auto;
   border: 1px solid #cbd5dc;
   border-radius: 10px;

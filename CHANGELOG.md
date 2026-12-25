@@ -153,6 +153,9 @@
   the bottom up, and `source` keeps layout order. A feature whose sort key is not a number
   is reported instead of ordered arbitrarily. The oracle `symbol-sort-key` and
   `symbol-z-order` scenarios are gated.
+- A focused Map View on `flatRuntime="maps"` can be used from the keyboard, as MapLibre's can.
+  Arrow keys pan by 100 px, `+` and `-` zoom one level, and Shift with the left or right arrow
+  turns the map by 15°. Keys pressed in controls inside the map are left alone.
 
 ### Patch Changes
 

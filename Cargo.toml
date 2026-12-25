@@ -13,7 +13,7 @@ rust-version = "1.99"
 repository = "https://github.com/moritzbrantner/maps"
 
 [workspace.dependencies]
-earcut = "=0.4.12"
+earcut = "=0.4.13"
 geo-core = { package = "moenarch-geo-core", version = "0.1.0" }
 geojson = "=0.24.2"
 getrandom = "=0.4.4"
@@ -26,9 +26,9 @@ three-d-camera = { git = "https://github.com/moritzbrantner/3d-lab.git", branch 
 three-d-animation = { git = "https://github.com/moritzbrantner/3d-lab.git", branch = "main" }
 three-d-core = { git = "https://github.com/moritzbrantner/3d-lab.git", branch = "main" }
 three-d-projective = { git = "https://github.com/moritzbrantner/3d-lab.git", branch = "main" }
-wasm-bindgen = "=0.2.130"
-wasm-bindgen-futures = "=0.4.80"
-web-sys = { version = "=0.3.107", features = ["HtmlCanvasElement", "ImageBitmap"] }
+wasm-bindgen = "=0.2.131"
+wasm-bindgen-futures = "=0.4.81"
+web-sys = { version = "=0.3.108", features = ["HtmlCanvasElement", "ImageBitmap"] }
 wgpu = { version = "=30.0.2", default-features = false, features = ["webgpu", "wgsl"] }
 
 [profile.release]

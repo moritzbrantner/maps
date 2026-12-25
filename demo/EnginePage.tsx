@@ -222,14 +222,27 @@ export function EnginePage() {
     });
     setTilted(nextTilt);
   };
+  const zoomBy = (delta: number) => {
+    const controller = controllerRef.current;
+    if (!controller) return;
+    const current = controller.getViewState();
+    controller.flyTo({ ...current, zoom: current.zoom + delta }, { durationMs: 250 });
+  };
+  const changeSource = (next: SourceChoice) => {
+    setSource(next);
+    updateUrl("source", next);
+  };
+  const changeScene = (next: Scene) => {
+    controllerRef.current?.setViewState(scenes[next]);
+    setScene(next);
+    setTilted(false);
+    updateUrl("scene", next);
+  };
   const resetView = () => {
     let next: Scene = "points";
     if (source === "atlas") next = "liechtenstein";
     if (source === "atlas-north") next = "north";
-    controllerRef.current?.setViewState(scenes[next]);
-    setScene(next);
-    updateUrl("scene", next);
-    setTilted(false);
+    changeScene(next);
   };
 
   return (
@@ -242,48 +255,83 @@ export function EnginePage() {
             <span />
           </span>
           <div>
-            <p className="engine-kicker">@moritzbrantner/maps · First-party</p>
+            <p className="engine-kicker">React map library with its own engine</p>
             <h1>Maps engine</h1>
           </div>
         </div>
         <nav aria-label="Engine navigation" className="engine-nav">
           <a href={`${import.meta.env.BASE_URL}features/`}>Features</a>
-          <a href="?view=inspector">Renderer inspector</a>
+          <a href="?view=inspector">Inspector</a>
           <a href={`${import.meta.env.BASE_URL}stats/`}>Stats</a>
-          <a href={`${import.meta.env.BASE_URL}benchmarks/`}>Benchmark evidence</a>
+          <a href={`${import.meta.env.BASE_URL}benchmarks/`}>Benchmarks</a>
           <a href={REPOSITORY_URL}>Source ↗</a>
         </nav>
       </header>
 
       <section className="engine-workspace" aria-label="First-party engine playground">
-        <MapView
-          className="engine-map"
-          flatRuntime="maps"
-          fitToData={false}
-          initialViewState={scenes[scene]}
-          mapLabel="Maps engine map"
-          mapStyle={emptyStyle}
-          maxZoom={20}
-          onMapControllerReady={onControllerReady}
-          tileset={tileset}
-          // Real geography is worth keeping; synthetic fixtures always load from the network.
-          tilePersistence={isAtlas(source)}
-          style={{ height: "100%", minHeight: 0 }}
-        >
-          <ClusterLayer
-            points={points}
-            getFeatureId={featureId}
-            onFeatureSelect={select}
-            selectedFeatureId={selected}
-          />
-        </MapView>
+        <div className="engine-stage">
+          <MapView
+            className="engine-map"
+            flatRuntime="maps"
+            fitToData={false}
+            initialViewState={scenes[scene]}
+            mapLabel="Maps engine map"
+            mapStyle={emptyStyle}
+            maxZoom={20}
+            onMapControllerReady={onControllerReady}
+            tileset={tileset}
+            // Real geography is worth keeping; synthetic fixtures always load from the network.
+            tilePersistence={isAtlas(source)}
+            style={{ height: "100%", minHeight: 0 }}
+          >
+            <ClusterLayer
+              points={points}
+              getFeatureId={featureId}
+              onFeatureSelect={select}
+              selectedFeatureId={selected}
+            />
+          </MapView>
+          <div className="engine-zoom" role="group" aria-label="Zoom">
+            <button type="button" aria-label="Zoom in" onClick={() => zoomBy(1)}>
+              +
+            </button>
+            <button type="button" aria-label="Zoom out" onClick={() => zoomBy(-1)}>
+              −
+            </button>
+          </div>
+          {telemetry.error ? (
+            <div role="alert" className="engine-error">
+              <strong>The map data could not be loaded.</strong>
+              <span>Reload the page, or pick another tile source.</span>
+              <button type="button" onClick={() => location.reload()}>
+                Reload
+              </button>
+              <small>{telemetry.error}</small>
+            </div>
+          ) : telemetry.state === "loading" ? (
+            <div role="status" className="engine-map-loading">
+              Loading map tiles…
+            </div>
+          ) : null}
+          <div className="engine-map-hint" hidden={telemetry.error !== null}>
+            <span className="engine-hint-mouse">Drag to move · Scroll to zoom</span>
+            <span className="engine-hint-touch">Drag to move · Pinch to zoom</span>
+            {isAtlas(source) ? null : " · Select a circle"}
+          </div>
+        </div>
 
         <aside aria-label="Engine controls" className="engine-panel">
           <div className="engine-panel-heading">
             <span className="engine-eyebrow">
               <span className="engine-online-dot" /> Live engine
             </span>
-            <p>Explore real Liechtenstein data or switch to synthetic engine fixtures.</p>
+            <p>
+              Maps draws maps in React apps with an engine written in Rust.{" "}
+              {isAtlas(source)
+                ? "This one shows Liechtenstein from OpenStreetMap data."
+                : "This one shows made-up land, for testing the engine."}{" "}
+              Move it, tilt it, or load up to 100,000 points.
+            </p>
           </div>
 
           <div className="engine-controls">
@@ -295,15 +343,13 @@ export function EnginePage() {
                 onChange={(event: ChangeEvent<HTMLSelectElement>) => {
                   const requested = event.target.value;
                   if (!["atlas", "atlas-north", "pmtiles", "mvt"].includes(requested)) return;
-                  const choice = requested as SourceChoice;
-                  setSource(choice);
-                  updateUrl("source", choice);
+                  changeSource(requested as SourceChoice);
                 }}
               >
-                <option value="atlas">Atlas · Liechtenstein (OSM)</option>
-                <option value="atlas-north">Atlas · northern coverage</option>
-                <option value="pmtiles">Synthetic PMTiles fixture</option>
-                <option value="mvt">Synthetic MVT / XYZ fixture</option>
+                <option value="atlas">Liechtenstein (OpenStreetMap)</option>
+                <option value="atlas-north">Northern Liechtenstein only</option>
+                <option value="pmtiles">Made-up world (PMTiles)</option>
+                <option value="mvt">Made-up world (MVT / XYZ)</option>
               </NativeSelect>
             </label>
             <label>
@@ -334,19 +380,16 @@ export function EnginePage() {
                 onChange={(event: ChangeEvent<HTMLSelectElement>) => {
                   const next = event.target.value as Scene;
                   if (!(next in scenes)) return;
-                  controllerRef.current?.setViewState(scenes[next]);
-                  setScene(next);
-                  setTilted(false);
-                  updateUrl("scene", next);
+                  changeScene(next);
                 }}
               >
                 <option value="liechtenstein">Liechtenstein</option>
                 <option value="north">Northern Liechtenstein</option>
-                <option value="outside">Outside Atlas coverage</option>
-                <option value="points">Point workload</option>
-                <option value="west">West tile sample</option>
-                <option value="east">East tile sample</option>
-                <option value="south">South tile sample</option>
+                <option value="outside">Outside the Liechtenstein data</option>
+                <option value="points">Central Europe</option>
+                <option value="west">Made-up world, west</option>
+                <option value="east">Made-up world, east</option>
+                <option value="south">Made-up world, south</option>
               </NativeSelect>
             </label>
           </div>
@@ -358,10 +401,23 @@ export function EnginePage() {
             <Button variant="outline" onClick={resetView}>
               Reset view
             </Button>
+            {isAtlas(source) ? (
+              <Button
+                variant="outline"
+                className="engine-show-points"
+                onClick={() => {
+                  // The points spread over central Europe, where the regional tiles have no map.
+                  changeSource("pmtiles");
+                  changeScene("points");
+                }}
+              >
+                Show the {count.toLocaleString("en")} points
+              </Button>
+            ) : null}
           </div>
           {isAtlas(source) ? (
             <div role="status" className="engine-source-note">
-              <strong>Regional coverage · zoom 10–14</strong>
+              <strong>This map covers one region, at zoom 10–14</strong>
               <span>{coverageMessage(coverage)}</span>
               <Button variant="outline" onClick={resetView}>
                 View covered region
@@ -432,6 +488,12 @@ export function EnginePage() {
               <dd>{telemetry.cacheReuses}</dd>
             </div>
           </dl>
+          {telemetry.backend === "canvas2d" ? (
+            <p className="engine-renderer-note">
+              WebGPU is not available in this browser, so the map is drawn with Canvas2D. That is
+              slower with many points.
+            </p>
+          ) : null}
           <div
             className="engine-source-note"
             data-testid="engine-downloaded-tiles"
@@ -443,19 +505,12 @@ export function EnginePage() {
               Clear downloaded tiles
             </Button>
           </div>
-          {telemetry.error ? (
-            <p role="alert" className="engine-error">
-              {telemetry.error}
-            </p>
-          ) : null}
           <div className="engine-capabilities">
             <span>Rust camera + tile scheduling</span>
             <span>WebGPU / Canvas2D presentation</span>
             <span>Spatial clustering + picking</span>
           </div>
         </aside>
-
-        <div className="engine-map-hint">Drag to pan · Scroll to zoom · Select a cluster</div>
       </section>
 
       <footer className="engine-status">
@@ -471,7 +526,7 @@ export function EnginePage() {
             >
               Download source tiles
             </a>{" "}
-            · {tileset.dataRevision}
+            · <span className="engine-revision">{tileset.dataRevision}</span>
           </span>
         ) : (
           <span>
@@ -513,10 +568,9 @@ function downloadedTilesMessage(telemetry: Telemetry): string {
 
 function coverageMessage(coverage: "inside" | "outside" | "zoom"): string {
   if (coverage === "zoom")
-    return "Atlas geography is available only at zoom 10–14. At this scale the regional basemap is hidden; the synthetic points are independent. Use View covered region to return to the map.";
-  if (coverage === "outside")
-    return "Outside this archive's coverage. No provider fallback is used.";
-  return "Geographic data from Liechtenstein, with gaps outside the source bounds.";
+    return "This map has data only at zoom 10–14, so there is no map at this zoom. The made-up points still show.";
+  if (coverage === "outside") return "Outside this archive's coverage, so there is no map here.";
+  return "Real geography, with gaps outside Liechtenstein.";
 }
 
 function createPoints(count: number): MapPoint[] {

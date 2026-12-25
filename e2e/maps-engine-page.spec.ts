@@ -116,3 +116,51 @@ test("engine page searches the source-pinned place index and navigates @smoke", 
   expect(indexRequests.every((path) => path.endsWith("-r1.json"))).toBe(true);
   expect(errors).toEqual([]);
 });
+
+test("the focused map moves, zooms and turns with the keyboard @smoke", async ({ page }) => {
+  await page.goto("/engine/?source=pmtiles&scene=points&e2e=1");
+  const map = page.locator('[data-map-runtime="maps"]');
+  await expect(map).toHaveAttribute("data-map-ready", "true");
+  const camera = page.getByTestId("engine-camera");
+  await expect(camera).toHaveText("10.300, 50.400 · z4.10");
+
+  await map.focus();
+  await page.keyboard.press("+");
+  await expect(camera).toHaveText("10.300, 50.400 · z5.10");
+  await page.keyboard.press("-");
+  await expect(camera).toHaveText("10.300, 50.400 · z4.10");
+  await page.keyboard.press("ArrowRight");
+  await expect(camera).toHaveText(/^1[1-9]\.\d+, 50\.400 · z4\.10$/);
+  await page.keyboard.press("ArrowUp");
+  await expect(camera).toHaveText(/^1[1-9]\.\d+, 5[1-9]\.\d+ · z4\.10$/);
+
+  // Keys pressed in the page's own controls are not the map's.
+  const moved = await camera.textContent();
+  await page.getByRole("button", { name: "Tilt view" }).focus();
+  await page.keyboard.press("ArrowLeft");
+  await page.waitForTimeout(900);
+  await expect(camera).toHaveText(moved!);
+
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await expect(camera).toHaveText(/z5\.10$/);
+});
+
+test.describe("phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("controls sit below the map and no page scrolls sideways @smoke", async ({ page }) => {
+    for (const path of ["/engine/?source=pmtiles", "/features/", "/benchmarks/"]) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+        path,
+      ).toBeLessThanOrEqual(390);
+    }
+    await page.goto("/engine/?source=pmtiles");
+    const map = (await page.locator('[data-map-runtime="maps"]').boundingBox())!;
+    const panel = (await page.getByLabel("Engine controls").boundingBox())!;
+    expect(panel.y).toBeGreaterThanOrEqual(Math.floor(map.y + map.height));
+    expect(map.height).toBeGreaterThan(300);
+  });
+});
