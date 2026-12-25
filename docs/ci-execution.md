@@ -28,14 +28,18 @@ The CI caller preserves the repository's validation commands and required
   There is no persistent prepared Maps cache, and this reuse never enters the
   independent Git-install acceptance job.
 - Full Chromium validation uses two native complementary `--grep` /
-  `--grep-invert` selections over the three slower files `maps-demo.spec.ts`,
-  `maps-runtime.spec.ts` and `maps-engine-tiles.spec.ts`. Their first hosted
-  measurements totaled 363s; all other files totaled 365s. Discovery proves the
-  groups contain 39 + 59 distinct cases: their disjoint union is all 98 cases in
-  the unchanged full Chromium suite. New/unrecognized files automatically enter
-  the complement. These are explicit workload groups, not a duration scheduler;
+  `--grep-invert` selections. The `demo` group lists its spec files in
+  `.github/workflows/ci.yml`; new and unrecognized files automatically enter the
+  complement, `engine`, so the two together are the whole suite. Balanced on
+  2026-12-25 from CI's test times: 538s listed, 539s in the complement (before,
+  341s and 736s). These are explicit workload groups, not a duration scheduler;
   equal future runtime is not guaranteed. Each runner keeps one software-GPU
   worker. No test selection/expectation is removed.
+- The MapLibre oracle runs as two shards of every second scenario
+  (`bun run oracle -- --with-canvas --shard K/2`). Each scenario's MapLibre
+  reference and noise floor are rendered once and gate both the wgpu and the
+  Canvas2D lane, which do not affect them; two runs, one per lane, rendered them
+  twice.
 - Browser groups and smoke use distinct concurrency groups and failure-artifact
   names. One cannot cancel another or overwrite its evidence. A failed group
   does not prevent the other from running, and the matrix result remains
