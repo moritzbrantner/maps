@@ -57,6 +57,12 @@
   color: #5b6b71;
   font-size: 0.85rem;
 }
+.features-coming a {
+  display: inline;
+  padding: 0;
+  font: inherit;
+  text-decoration: underline;
+}
 .features-coming small {
   font-size: 0.75rem;
 }
@@ -177,6 +183,18 @@
 }
 
 @media (max-width: 720px) {
+  /* Two columns, so the map starts in the upper half of the first screen. */
+  .features-picker ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .features-picker > ul > li > a {
+    display: flex;
+    align-items: center;
+    min-height: 40px;
+  }
+  .features-coming small {
+    display: block;
+  }
   .features-workspace {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(320px, 1fr) auto;

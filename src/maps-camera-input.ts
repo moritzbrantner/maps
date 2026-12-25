@@ -13,6 +13,10 @@ const MOUSE_ROTATE_CLICK_TOLERANCE_PX = 3;
 /** A contextmenu arriving this soon after a rotate drag belongs to that drag (Windows order). */
 const CONTEXT_MENU_AFTER_ROTATE_MS = 250;
 
+/** Keyboard steps of a focused Map View (MapLibre-compatible). */
+const KEYBOARD_PAN_PX = 100;
+const KEYBOARD_ROTATE_DEGREES = 15;
+
 type ScreenPoint = { x: number; y: number };
 
 type MouseRotation = {
@@ -244,6 +248,39 @@ export function createMapsCameraInput({
     if (gesture.pointerCount() === 0) motion.endTerrainGesture("pan");
   }
 
+  /**
+   * Arrow keys pan, `+` and `-` zoom, Shift with left or right rotates. Only while the Map View
+   * itself has focus: keys pressed in its controls or while the page has focus are not the map's.
+   */
+  function handleKeyDown(event: KeyboardEvent) {
+    if (event.target !== event.currentTarget || event.defaultPrevented) return;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const runtime = activeRuntime();
+    if (!runtime || !presenting()) return;
+    const horizontal = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+    const vertical = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+    const zoom = event.key === "+" || event.key === "=" ? 1 : event.key === "-" ? -1 : 0;
+    const rotates = event.shiftKey && horizontal !== 0;
+    if ((!horizontal && !vertical && !zoom) || (rotates && !canRotate)) return;
+
+    event.preventDefault();
+    motion.interrupt();
+    velocityTracker.clear();
+    const size = surface.viewportSize();
+    const x = size.width / 2;
+    const y = size.height / 2;
+    const effectiveMaxZoom = maxZoom();
+    motion.schedule(zoom ? "zoom" : rotates ? "rotate" : "pan", () => {
+      if (zoom) runtime.zoomAbout(zoom, x, y, 0, effectiveMaxZoom);
+      else if (rotates) runtime.rotateAbout(horizontal * KEYBOARD_ROTATE_DEGREES, x, y);
+      else
+        runtime.panBetween(x, y, x - horizontal * KEYBOARD_PAN_PX, y - vertical * KEYBOARD_PAN_PX);
+    });
+  }
+
+  // The focusable Map View root holds the canvas.
+  const keyboardTarget = canvas.parentElement;
+  keyboardTarget?.addEventListener("keydown", handleKeyDown);
   canvas.addEventListener("wheel", handleWheel, { passive: false });
   canvas.addEventListener("contextmenu", handleContextMenu);
   canvas.addEventListener("pointerdown", handlePointerDown);
@@ -267,6 +304,7 @@ export function createMapsCameraInput({
       }
     },
     dispose() {
+      keyboardTarget?.removeEventListener("keydown", handleKeyDown);
       canvas.removeEventListener("wheel", handleWheel);
       canvas.removeEventListener("contextmenu", handleContextMenu);
       canvas.removeEventListener("pointerdown", handlePointerDown);

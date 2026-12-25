@@ -3,10 +3,33 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Maps · Benchmark reference lab</title>
+    <meta name="theme-color" content="#f3f6f7" />
+    <title>Maps · Benchmarks</title>
+    <meta name="description" content="Compare the frame times of the Maps engine with MapLibre and Leaflet, and run the same test in your own browser." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Maps" />
+    <meta property="og:title" content="Maps · Benchmarks" />
+    <meta property="og:description" content="Compare the frame times of the Maps engine with MapLibre and Leaflet, and run the same test in your own browser." />
+    <meta property="og:url" content="https://moritzbrantner.github.io/maps/benchmarks/" />
+    <meta property="og:image" content="https://moritzbrantner.github.io/maps/preview.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A street and terrain map of Liechtenstein drawn by the Maps engine" />
+    <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main class="engine-loading" role="status">
+        <p>Maps benchmarks: the Maps engine beside MapLibre and Leaflet. Loading the page…</p>
+        <noscript>
+          <p>
+            This page needs JavaScript. The source and documentation are
+            <a href="https://github.com/moritzbrantner/maps">on GitHub</a>.
+          </p>
+        </noscript>
+      </main>
+    </div>
     <script type="module" src="/demo/main.tsx"></script>
   </body>
 </html>
