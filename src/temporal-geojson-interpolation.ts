@@ -105,6 +105,35 @@ export function interpolateTemporalGeoJsonGeometry(
   return geometry ?? applyInterpolationFallback(previousGeometry, resolvedOptions);
 }
 
+/**
+ * `interpolateTemporalGeoJsonGeometry` for many progresses of one pair: the parts are matched and
+ * resampled once. The geometries must not change afterwards.
+ */
+export function prepareTemporalGeoJsonGeometryInterpolation(
+  previousGeometry: TemporalGeoJsonSupportedGeometry,
+  nextGeometry: TemporalGeoJsonSupportedGeometry,
+  options: TemporalGeoJsonInterpolationOptions = {},
+): (progress: number) => TemporalGeoJsonSupportedGeometry | null {
+  // Dense geometry is not simplified here, unlike in a playback index.
+  const resolvedOptions = resolvePlaybackIndexOptions({
+    ...options,
+    denseGeometryBehavior: "preserve",
+  });
+  const interpolator =
+    resolvedOptions.strategy !== "hold" && previousGeometry.type === nextGeometry.type
+      ? prepareMatchingGeometryInterpolator(previousGeometry, nextGeometry, resolvedOptions)
+      : null;
+
+  return (progress) => {
+    if (interpolator && Number.isFinite(progress)) {
+      return materializePreparedGeometry(interpolator, clampProgress(progress));
+    }
+    return resolvedOptions.strategy === "hold" && Number.isFinite(progress)
+      ? cloneGeometry(previousGeometry)
+      : applyInterpolationFallback(previousGeometry, resolvedOptions);
+  };
+}
+
 export function prepareMatchingGeometryInterpolator(
   previousGeometry: TemporalGeoJsonSupportedGeometry,
   nextGeometry: TemporalGeoJsonSupportedGeometry,

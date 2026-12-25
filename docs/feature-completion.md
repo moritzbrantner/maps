@@ -159,7 +159,7 @@ How to read it:
 | `FlowMap`, `FlatFlowMap` | Maps opt-in, MapLibre default | Supported through the optional `flatRuntime` prop (`src/maps-map-view.test.tsx`). No `tileset` props | Browser evidence; tileset basemap props; default cutover | #176 C, D | Yes / Partial (unit only) / Not yet |
 | `GeoJsonMap`, `FlatGeoJsonMap` | Maps opt-in, MapLibre default | Supported through the optional `flatRuntime` prop (`src/maps-map-view.test.tsx`). `/features/?feature=polygons` now uses `GeoJsonMap` and asserts no MapLibre canvas (`e2e/maps-features-page.spec.ts`). No `tileset` props | Picking on the map in the browser; tileset basemap props; default cutover | #176 C, D | Yes / Partial / Not yet |
 | `EditableGeoJsonMap` | Maps after first-party editing | **MapLibre only**: no `flatRuntime` prop, and `GeoJsonEditorLayer` fails closed | First-party geometry editing first | #174 (closed) | No / No / No |
-| Data-only GeoJSON operations and transforms (`createGeoJsonTransitionPlan`, Boolean operations, containment, clipping, validation) | Runtime-independent (TypeScript reference, Rust where proven) | Usable as data APIs; runtime transition parity is not complete | Phases B–E | #173 | Phase A only |
+| Data-only GeoJSON operations and transforms (`createGeoJsonTransitionPlan`, Boolean operations, containment, clipping, validation) | Runtime-independent (TypeScript reference, Rust where proven) | Usable as data APIs; transitions play and pick on the first-party Map View, and their plans are kept between samples | Phases D–E (Fast evidence, Rust ownership) | #173 | Phases A–C |
 
 ### Gaps this inventory found
 

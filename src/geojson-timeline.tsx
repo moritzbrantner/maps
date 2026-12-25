@@ -20,8 +20,8 @@ import {
 import { transformGeoJsonGeometry } from "./geojson-transform";
 
 import { joinClassNames } from "./map-display";
+import { geoJsonTimelineRetentionOf } from "./geojson-timeline-retention";
 import {
-  createGeoJsonTransitionPlan,
   interpolateGeoJsonTransitionPlan,
   type GeoJsonTransitionAlgorithm,
   type GeoJsonTransitionOptions,
@@ -411,8 +411,9 @@ export function getGeoJsonTimelineSceneAtTime<
   timeMs: number,
   options: GeoJsonTimelineSceneOptions<TProperties> = {},
 ): TemporalGeoJsonGeometryFeatureCollection<TProperties> {
+  geoJsonTimelineRetentionOf(collection).retain(document.tracks);
   const outputFeatures = document.tracks.flatMap((track) =>
-    getGeoJsonTimelineTrackFeaturesAtTime(collection, track.items, timeMs, options),
+    getGeoJsonTimelineTrackFeaturesAtTime(collection, track.id, track.items, timeMs, options),
   );
 
   return {
@@ -425,6 +426,7 @@ function getGeoJsonTimelineTrackFeaturesAtTime<
   TProperties extends Record<string, unknown> = Record<string, unknown>,
 >(
   collection: TemporalGeoJsonGeometryFeatureCollection<TProperties>,
+  trackId: string,
   items: Array<
     TimelineEditorItem<GeoJsonTimelineItemData<TProperties>, GeoJsonTimelineTransformValues>
   >,
@@ -438,12 +440,14 @@ function getGeoJsonTimelineTrackFeaturesAtTime<
     const transitionSpec = transition.spec ?? {};
     const previousFeatures = getTransformedFeaturesForTimelineScene(
       collection,
+      trackId,
       transition.previous,
       timeMs,
       options,
     );
     const nextFeatures = getTransformedFeaturesForTimelineScene(
       collection,
+      trackId,
       transition.next,
       timeMs,
       options,
@@ -455,16 +459,12 @@ function getGeoJsonTimelineTrackFeaturesAtTime<
 
     return [
       ...interpolateGeoJsonTransitionPlan(
-        createGeoJsonTransitionPlan(
-          { features: previousFeatures, type: "FeatureCollection" },
-          { features: nextFeatures, type: "FeatureCollection" },
-          {
-            ...getTransitionOptionsWithoutDuration(transitionSpec),
-            algorithm:
-              transitionSpec.algorithm ??
-              getDefaultSceneTransitionAlgorithm(previousFeatures, nextFeatures),
-          },
-        ),
+        geoJsonTimelineRetentionOf(collection).plan(trackId, previousFeatures, nextFeatures, {
+          ...getTransitionOptionsWithoutDuration(transitionSpec),
+          algorithm:
+            transitionSpec.algorithm ??
+            getDefaultSceneTransitionAlgorithm(previousFeatures, nextFeatures),
+        }),
         transition.progress,
       ).features,
     ];
@@ -473,7 +473,13 @@ function getGeoJsonTimelineTrackFeaturesAtTime<
   const activeScene = findActiveTimelineScene(scenes, timeMs, options.outsideItemBehavior);
 
   return activeScene
-    ? getTransformedFeaturesForTimelineScene(collection, activeScene, timeMs, options)
+    ? getTransformedFeaturesForTimelineScene(
+        collection,
+        trackId,
+        activeScene,
+        timeMs,
+        options,
+      ).map(copyRetainedGeometry)
     : [];
 }
 
@@ -582,16 +588,34 @@ function findActiveTimelineScene<TProperties extends Record<string, unknown>>(
   );
 }
 
+/** A feature whose geometry its caller may change. */
+function copyRetainedGeometry<TProperties extends Record<string, unknown>>(
+  feature: TemporalGeoJsonGeometryFeature<TProperties>,
+): TemporalGeoJsonGeometryFeature<TProperties> {
+  return {
+    ...feature,
+    geometry: cloneGeometry(feature.geometry as TemporalGeoJsonSupportedGeometry),
+  };
+}
+
+/** The features of a scene, whose geometries are shared between samples. */
 function getTransformedFeaturesForTimelineScene<
   TProperties extends Record<string, unknown> = Record<string, unknown>,
 >(
   collection: TemporalGeoJsonGeometryFeatureCollection<TProperties>,
+  trackId: string,
   scene: GeoJsonTimelineScene<TProperties>,
   timeMs: number,
   options: GeoJsonTimelineSceneOptions<TProperties>,
 ): Array<TemporalGeoJsonGeometryFeature<TProperties>> {
   return scene.items.flatMap((item) => {
-    const feature = getTransformedFeatureForTimelineItem(collection, item, timeMs, options);
+    const feature = getTransformedFeatureForTimelineItem(
+      collection,
+      trackId,
+      item,
+      timeMs,
+      options,
+    );
 
     return feature ? [feature] : [];
   });
@@ -601,30 +625,47 @@ function getTransformedFeatureForTimelineItem<
   TProperties extends Record<string, unknown> = Record<string, unknown>,
 >(
   collection: TemporalGeoJsonGeometryFeatureCollection<TProperties>,
+  trackId: string,
   item: TimelineEditorItem<GeoJsonTimelineItemData<TProperties>, GeoJsonTimelineTransformValues>,
   timeMs: number,
   options: GeoJsonTimelineSceneOptions<TProperties>,
 ): TemporalGeoJsonGeometryFeature<TProperties> | null {
   const feature = getFeatureForTimelineItem(collection, item, options);
-  const geometry = feature ? normalizeSupportedGeometry(feature.geometry) : null;
 
-  if (!feature || !geometry) {
+  if (!feature?.geometry) {
     return null;
   }
 
   const sampleTime = Math.min(Math.max(timeMs, item.startMs), item.startMs + item.durationMs);
   const values = getTimelineEditorItemTransformValuesAt(item, sampleTime);
-  const transformedGeometry = applyGeoJsonTimelineTransform(geometry, values, {
-    polygonConstraint: options.polygonConstraint,
-  });
+  const transform = () => {
+    const geometry = normalizeSupportedGeometry(feature.geometry);
+
+    return geometry
+      ? applyGeoJsonTimelineTransform(geometry, values, {
+          polygonConstraint: options.polygonConstraint,
+        })
+      : null;
+  };
+  // The constraint is another geometry that may change in place, so its results are not kept.
+  const transformedGeometry = options.polygonConstraint
+    ? transform()
+    : geoJsonTimelineRetentionOf(collection).geometry(
+        trackId,
+        item.id,
+        feature.geometry,
+        values,
+        transform,
+      );
 
   if (!transformedGeometry) {
     return null;
   }
 
   return {
-    ...cloneTimelineFeature(feature),
+    ...feature,
     geometry: transformedGeometry,
+    properties: feature.properties ? { ...feature.properties } : feature.properties,
   };
 }
 
