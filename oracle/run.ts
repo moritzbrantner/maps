@@ -21,23 +21,27 @@
  * bun run oracle -- --out DIR          report directory (default target/oracle)
  * bun run oracle -- --list             scenario names
  * bun run oracle -- --canvas           the Canvas2D lane (default report target/oracle-canvas)
+ * bun run oracle -- --with-canvas      both lanes over one MapLibre reference (Canvas in DIR/canvas)
+ * bun run oracle -- --shard K/N        every Nth scenario from the Kth on (CI runs all N)
  * ```
  *
  * The Canvas2D lane (#346) hides WebGPU from the Maps page, so Maps draws through its Canvas2D
  * fallback, and gates image and interaction against the same MapLibre reference. Frame time is
  * not gated there. Its image limits and known gaps are each scenario's `canvas` entry: Canvas
  * antialiasing differs from the GPU's, so measured per-scenario tolerances are recorded there.
+ * The reference does not depend on the lane, so `--with-canvas` renders it and its noise floor once.
  *
  * A failing gate listed in a scenario's `knownGaps` is reported, not failed; a listed image or
  * interaction gap that passes fails the run until its entry is removed. Time gaps are judged
  * only on a hardware GPU, where a stale one is reported.
  */
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { arch, loadavg, platform, release } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { chromium, type Browser, type Page } from "@playwright/test";
 import { createServer } from "vite";
@@ -78,11 +82,22 @@ const option = (name: string) => {
   return index === -1 ? undefined : args[index + 1];
 };
 const only = args.flatMap((arg, index) => (args[index - 1] === "--only" ? [arg] : []));
-const canvasLane = args.includes("--canvas");
-const timing = !args.includes("--no-timing") && !canvasLane;
+const canvasOnly = args.includes("--canvas");
+const timing = !args.includes("--no-timing") && !canvasOnly;
 const outDir = path.resolve(
-  option("--out") ?? path.join(root, canvasLane ? "target/oracle-canvas" : "target/oracle"),
+  option("--out") ?? path.join(root, canvasOnly ? "target/oracle-canvas" : "target/oracle"),
 );
+/** One Maps renderer gated against the MapLibre reference, with its own report. */
+type Lane = { canvas: boolean; outDir: string };
+const lanes: Lane[] = canvasOnly
+  ? [{ canvas: true, outDir }]
+  : args.includes("--with-canvas")
+    ? [
+        { canvas: false, outDir },
+        { canvas: true, outDir: path.join(outDir, "canvas") },
+      ]
+    : [{ canvas: false, outDir }];
+const shard = parseShard(option("--shard"));
 const python = process.env.ORACLE_PYTHON ?? "python3";
 /**
  * Frame timing (#338, as render-engine#30 and 2d-lab#63): an untimed warm-up, then frames back
@@ -139,7 +154,7 @@ const GPU_ARGS = [
 ];
 const UNTHROTTLED_ARGS = ["--disable-gpu-vsync", "--disable-frame-rate-limit"];
 
-mkdirSync(outDir, { recursive: true });
+for (const lane of lanes) mkdirSync(lane.outDir, { recursive: true });
 const port = browserTestPort(5191);
 const server = await createServer({
   configFile: path.join(root, "vite.config.ts"),
@@ -177,18 +192,23 @@ console.log(
   `${"scenario".padEnd(24)}${"FLIP mean".padStart(10)}${"FLIP p99".padStart(10)}  ${"input".padEnd(8)}${"maps ms".padStart(9)}${"ml ms".padStart(9)}${"ratio".padStart(7)}  result`,
 );
 
-let failed = false;
-const results = [];
+type ScenarioResult = Awaited<ReturnType<typeof runScenario>>[number];
+const results = lanes.map((): ScenarioResult[] => []);
+const selected = scenarios.filter(
+  (entry, index) =>
+    (!only.length || only.includes(entry.name)) && index % shard.count === shard.index,
+);
 try {
-  for (const scenario of scenarios.filter((entry) => !only.length || only.includes(entry.name))) {
-    const result = await runScenario(scenario);
-    results.push(result);
-    failed ||= !result.passed;
+  for (const scenario of selected) {
     const fmt = (value: number | null, digits = 3) =>
       value === null ? "-" : value.toFixed(digits);
-    console.log(
-      `${scenario.name.padEnd(24)}${fmt(result.image.mean, 4).padStart(10)}${fmt(result.image.p99, 4).padStart(10)}  ${(result.unsupported ? "-" : result.interaction.ok ? "same" : "DIFFER").padEnd(8)}${fmt(result.time.mapsMs).padStart(9)}${fmt(result.time.maplibreMs).padStart(9)}${fmt(result.time.ratio, 2).padStart(7)}  ${result.verdict}`,
-    );
+    for (const [index, result] of (await runScenario(scenario)).entries()) {
+      results[index]!.push(result);
+      const lane = lanes.length > 1 && lanes[index]!.canvas ? "  (Canvas2D)" : "";
+      console.log(
+        `${scenario.name.padEnd(24)}${fmt(result.image.mean, 4).padStart(10)}${fmt(result.image.p99, 4).padStart(10)}  ${(result.unsupported ? "-" : result.interaction.ok ? "same" : "DIFFER").padEnd(8)}${fmt(result.time.mapsMs).padStart(9)}${fmt(result.time.maplibreMs).padStart(9)}${fmt(result.time.ratio, 2).padStart(7)}  ${result.verdict}${lane}`,
+      );
+    }
   }
 } finally {
   await images.close();
@@ -196,82 +216,131 @@ try {
   await server.close();
 }
 
-const report = {
-  adapter: { ...adapter, mapsBaseRenderer: timingBaseRenderer },
-  boundsTolerancePx: BOUNDS_TOLERANCE_PX,
-  commit: gitCommit(),
-  flipMeanMax: FLIP_MEAN_MAX,
-  flipP99Max: FLIP_P99_MAX,
-  frameTimeGate: gateTiming,
-  frameTimeMargin: FRAME_TIME_MARGIN,
-  timing: { ...FRAME_TIMING, retries: TIMING_RETRIES, rounds: TIMING_ROUNDS },
-  generatedAt: new Date().toISOString(),
-  maplibreVersion: installedMaplibre,
-  timingEnvironment: timing
-    ? {
-        browserVersion: timer?.version() ?? null,
-        browserFlags: process.env.CI ? [...WEBGPU_SWIFTSHADER_ARGS, ...UNTHROTTLED_ARGS] : GPU_ARGS,
-        host: { arch: arch(), node: process.version, platform: platform(), release: release() },
-        sourceDirty: gitDirty(),
-        bunLockSha256: fileSha256("bun.lock"),
-        wasmSha256: fileSha256("public/wasm/maps_wasm_bg.wasm"),
-      }
-    : null,
-  passed: !failed,
-  scenarios: results,
-};
-writeFileSync(path.join(outDir, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
-writeFileSync(path.join(outDir, "index.html"), renderReport(report));
+for (const [index, lane] of lanes.entries()) {
+  const laneTiming = timing && !lane.canvas;
+  const report = {
+    adapter: { ...adapter, mapsBaseRenderer: laneTiming ? timingBaseRenderer : null },
+    boundsTolerancePx: BOUNDS_TOLERANCE_PX,
+    commit: gitCommit(),
+    flipMeanMax: FLIP_MEAN_MAX,
+    flipP99Max: FLIP_P99_MAX,
+    frameTimeGate: gateTiming && !lane.canvas,
+    frameTimeMargin: FRAME_TIME_MARGIN,
+    timing: { ...FRAME_TIMING, retries: TIMING_RETRIES, rounds: TIMING_ROUNDS },
+    generatedAt: new Date().toISOString(),
+    maplibreVersion: installedMaplibre,
+    timingEnvironment: laneTiming
+      ? {
+          browserVersion: timer?.version() ?? null,
+          browserFlags: process.env.CI ? [...WEBGPU_SWIFTSHADER_ARGS, ...UNTHROTTLED_ARGS] : GPU_ARGS,
+          host: { arch: arch(), node: process.version, platform: platform(), release: release() },
+          sourceDirty: gitDirty(),
+          bunLockSha256: fileSha256("bun.lock"),
+          wasmSha256: fileSha256("public/wasm/maps_wasm_bg.wasm"),
+        }
+      : null,
+    passed: results[index]!.every((result) => result.passed),
+    scenarios: results[index]!,
+  };
+  writeFileSync(path.join(lane.outDir, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
+  writeFileSync(path.join(lane.outDir, "index.html"), renderReport(report));
+  console.log(`report: ${path.relative(process.cwd(), path.join(lane.outDir, "index.html"))}`);
+}
 if (timing) console.log(`Maps base renderer while timing: ${timingBaseRenderer ?? "unknown"}`);
-console.log(`report: ${path.relative(process.cwd(), path.join(outDir, "index.html"))}`);
-process.exit(failed ? 1 : 0);
+process.exit(results.flat().every((result) => result.passed) ? 0 : 1);
 
 // ---------------------------------------------------------------------------------------
 
+/** `K/N`, 1-based. Every scenario is in exactly one of the N shards. */
+function parseShard(value: string | undefined) {
+  if (!args.includes("--shard")) return { count: 1, index: 0 };
+  const [, k, n] = /^([1-9]\d*)\/([1-9]\d*)$/.exec(value ?? "") ?? [];
+  if (!k || !n || Number(k) > Number(n)) {
+    console.error(`--shard needs K/N with 1 <= K <= N, not ${value}`);
+    process.exit(1);
+  }
+  return { count: Number(n), index: Number(k) - 1 };
+}
+
+/** One result per lane, in the order of `lanes`. */
 async function runScenario(scenario: Scenario) {
   const write = (file: string, png: Buffer) => {
-    writeFileSync(path.join(outDir, file), png);
+    for (const lane of lanes) writeFileSync(path.join(lane.outDir, file), png);
     return file;
   };
-  if (scenario.unsupported) return unsupportedResult(scenario, write);
+  if (scenario.unsupported) {
+    const result = await unsupportedResult(scenario, write);
+    return lanes.map(() => result);
+  }
 
   const picks: PickPoints = new Map();
   const reference = await capture(images, scenario, "maplibre", true, picks);
-  const candidate = await capture(images, scenario, "maps", true, picks);
+  const candidates = [];
+  for (const lane of lanes) {
+    candidates.push(await capture(images, scenario, "maps", true, picks, lane.canvas));
+  }
   const floorRun = await capture(images, scenario, "maplibre", false, picks);
 
   const files = {
     flip: `${scenario.name}.flip.png`,
     maplibre: write(`${scenario.name}.maplibre.png`, reference.png),
-    maps: write(`${scenario.name}.maps.png`, candidate.png),
+    maps: `${scenario.name}.maps.png`,
   };
-  write(`${scenario.name}.maplibre-repeat.png`, floorRun.png);
-  const flip = runFlip(files.maplibre, files.maps, files.flip);
-  const floor = runFlip(files.maplibre, `${scenario.name}.maplibre-repeat.png`, null);
+  const repeat = write(`${scenario.name}.maplibre-repeat.png`, floorRun.png);
+  for (const [index, lane] of lanes.entries()) {
+    writeFileSync(path.join(lane.outDir, files.maps), candidates[index]!.png);
+  }
+  // Single-threaded processes, and no page is open: they can run side by side.
+  const [floor, ...flips] = await Promise.all([
+    runFlip(outDir, files.maplibre, repeat, null),
+    ...lanes.map((lane) => runFlip(lane.outDir, files.maplibre, files.maps, files.flip)),
+  ]);
+
+  const judgedLanes = [];
+  for (const [index, lane] of lanes.entries()) {
+    judgedLanes.push(
+      await judgeLane(scenario, lane, reference, candidates[index]!, flips[index]!, floor, files),
+    );
+  }
+  return judgedLanes;
+}
+
+type Capture = Awaited<ReturnType<typeof capture>>;
+
+async function judgeLane(
+  scenario: Scenario,
+  { canvas }: Lane,
+  reference: Capture,
+  candidate: Capture,
+  flip: Flip,
+  floor: Flip,
+  files: { flip: string; maplibre: string; maps: string },
+) {
   // A principled per-scenario limit: MapLibre's own run-to-run noise, rounded up; on the
   // Canvas lane, also the scenario's recorded Canvas antialiasing tolerance.
-  const lane = canvasLane ? (scenario.canvas ?? {}) : {};
+  const lane = canvas ? (scenario.canvas ?? {}) : {};
   const meanMax = Math.max(
     FLIP_MEAN_MAX,
     Math.ceil(floor.mean * 1000) / 1000,
     lane.flipMeanMax ?? 0,
   );
   const p99Max = Math.max(FLIP_P99_MAX, Math.ceil(floor.p99 * 100) / 100, lane.flipP99Max ?? 0);
-  const knownGaps = canvasLane ? (lane.knownGaps ?? []) : scenario.knownGaps;
+  const knownGaps = canvas ? (lane.knownGaps ?? []) : scenario.knownGaps;
   const imageOk = candidate.error === null && flip.mean <= meanMax && flip.p99 <= p99Max;
 
   const interaction = compareInteractions(scenario, reference.steps, candidate.steps);
   const interactionOk = candidate.error === null && interaction.ok;
 
+  const gateLaneTiming = gateTiming && !canvas;
   const attempts: TimingAttempt[] = [];
   const measure = () =>
     summarizeTiming(attempts, {
       expectedBatches: FRAME_TIMING.batches,
       minRounds: TIMING_ROUNDS,
-      requireHardwareRenderers: gateTiming,
+      requireHardwareRenderers: gateLaneTiming,
       viewport: scenario.size,
     });
-  if (timer) {
+  if (timer && !canvas) {
     const runPair = async (round: number) => {
       // Alternate the order so neither runtime always runs on a warmer browser.
       const order: Runtime[] = round % 2 ? ["maps", "maplibre"] : ["maplibre", "maps"];
@@ -294,7 +363,7 @@ async function runScenario(scenario: Scenario) {
     }
   }
   const time = measure();
-  const judged = judgeOracleGates(knownGaps, imageOk, interactionOk, time, gateTiming);
+  const judged = judgeOracleGates(knownGaps, imageOk, interactionOk, time, gateLaneTiming);
 
   return {
     capability: scenario.capability,
@@ -371,7 +440,7 @@ async function openFixture(
   browser: Browser,
   scenario: Scenario,
   runtime: Runtime,
-  { attributeFrames = false } = {},
+  { attributeFrames = false, canvas = false } = {},
 ) {
   const page = await browser.newPage({
     deviceScaleFactor: 1,
@@ -380,7 +449,7 @@ async function openFixture(
   // Before any page script, so both runtimes' frame callbacks are wrapped identically.
   if (attributeFrames) await page.addInitScript(installFrameAttribution);
   // The Canvas2D lane: without `navigator.gpu`, Maps draws through its Canvas2D fallback.
-  if (canvasLane && runtime === "maps") {
+  if (canvas && runtime === "maps") {
     await page.addInitScript(() => {
       Object.defineProperty(Navigator.prototype, "gpu", { configurable: true, get: () => undefined });
     });
@@ -442,17 +511,20 @@ async function capture(
   runtime: Runtime,
   interact: boolean,
   picks: PickPoints,
+  canvas = false,
 ) {
-  const { errors, page } = await openFixture(browser, scenario, runtime).catch((error: Error) => {
-    throw new Error(`${scenario.name}/${runtime}: ${error.message}`);
-  });
+  const { errors, page } = await openFixture(browser, scenario, runtime, { canvas }).catch(
+    (error: Error) => {
+      throw new Error(`${scenario.name}/${runtime}: ${error.message}`);
+    },
+  );
   try {
     const baseRenderer = await page
       .locator('canvas[data-flat-runtime="maps"]')
       .first()
       .getAttribute("data-map-base-renderer", { timeout: 1000 })
       .catch(() => null);
-    if (canvasLane && runtime === "maps" && baseRenderer !== "canvas2d") {
+    if (canvas && runtime === "maps" && baseRenderer !== "canvas2d") {
       errors.unshift(`Canvas lane drew with base renderer ${baseRenderer}, not canvas2d`);
     }
     const png = await page.locator("#map").screenshot({ animations: "disabled" });
@@ -869,21 +941,23 @@ async function probeAdapter(browser: Browser) {
   }
 }
 
-function runFlip(referenceFile: string, testFile: string, heatmapFile: string | null) {
-  const result = spawnSync(
-    python,
-    [
-      path.join(root, "oracle/flip.py"),
-      path.join(outDir, referenceFile),
-      path.join(outDir, testFile),
-      ...(heatmapFile ? [path.join(outDir, heatmapFile)] : []),
-    ],
-    { encoding: "utf8" },
-  );
-  if (result.status !== 0) {
-    throw new Error(`FLIP failed (${python} oracle/flip.py): ${result.stderr || result.error}`);
-  }
-  return JSON.parse(result.stdout) as { mean: number; p99: number };
+type Flip = { mean: number; p99: number };
+
+async function runFlip(
+  dir: string,
+  referenceFile: string,
+  testFile: string,
+  heatmapFile: string | null,
+) {
+  const { stdout } = await promisify(execFile)(python, [
+    path.join(root, "oracle/flip.py"),
+    path.join(dir, referenceFile),
+    path.join(dir, testFile),
+    ...(heatmapFile ? [path.join(dir, heatmapFile)] : []),
+  ]).catch((error: Error & { stderr?: string }) => {
+    throw new Error(`FLIP failed (${python} oracle/flip.py): ${error.stderr || error.message}`);
+  });
+  return JSON.parse(stdout) as Flip;
 }
 
 function gitCommit() {

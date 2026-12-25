@@ -1,4 +1,7 @@
-@layer theme, components, utilities;
-@import "tailwindcss/theme.css" layer(theme);
-@import "tailwindcss/utilities.css" layer(utilities);
+/* The statement fixes the usual Tailwind layer order for every consumer, whichever stylesheet
+   loads first. Theme values and utilities sit in sublayers, which lose to an application's own
+   rules in the same layer, and every utility here loses to the application's utilities (#549). */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme.maps);
+@import "tailwindcss/utilities.css" layer(components.maps-utilities);
 @import "./styles-components.css";

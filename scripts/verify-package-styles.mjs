@@ -80,6 +80,15 @@ for (const packageDir of packageDirs) {
     );
   }
 
+  const layerStatements = stylesheet.match(/@layer [\w\s,-]+;/g) ?? [];
+
+  if (
+    packageName === "@moritzbrantner/maps" &&
+    layerStatements.join() !== "@layer properties, theme, base, components, utilities;"
+  ) {
+    errors.push(`${packageName}: styles.css must declare the cascade layer order in one statement`);
+  }
+
   if (!existsSync(fullStylesPath)) {
     errors.push(`${packageName}: missing required styles.full.css compatibility export target`);
     continue;

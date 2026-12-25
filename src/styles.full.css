@@ -1,2 +1,6 @@
-@import "tailwindcss";
+/* `styles.css` plus Tailwind's reset, in the same layers. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme.maps);
+@import "tailwindcss/preflight.css" layer(base.maps);
+@import "tailwindcss/utilities.css" layer(components.maps-utilities);
 @import "./styles-components.css";
