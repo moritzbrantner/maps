@@ -47,11 +47,6 @@ jobs:
           # Pinned Moonlight evaluator for the Atlas tileset Fast evidence (#270).
           cargo install --git https://github.com/moritzbrantner/moonlight.git --rev b5803275fb62b1fee659c42a31209adca6e3da04 --locked moonlight-cli --bin moonlight-runtime-profile --root "$RUNNER_TEMP/maps-moonlight"
         fi
-        rm -rf .github-pages-template
-        git init .github-pages-template
-        git -C .github-pages-template remote add origin https://github.com/moritzbrantner/github-pages-template.git
-        git -C .github-pages-template fetch --depth 1 origin 28321ce9f7214f504a3e454dcfeca5e53eeb6cdc
-        git -C .github-pages-template checkout --detach FETCH_HEAD
         git init "$RUNNER_TEMP/maps-runtime-profiler-source"
         git -C "$RUNNER_TEMP/maps-runtime-profiler-source" remote add origin https://github.com/moritzbrantner/runtime-profiler.git
         git -C "$RUNNER_TEMP/maps-runtime-profiler-source" fetch --depth 1 origin fd26af06b649d319fdd9c1cf14fce63f1abaa324
@@ -115,7 +110,7 @@ jobs:
           echo "::warning::Point-journey benchmark failed; its evidence stays unavailable."
           rm -f dist/evidence/point-journey.json
         fi
-        node .github-pages-template/bin/github-pages-template.mjs build --config ./pages.config.json --out ./dist --augment
+        bunx github-pages-template build --config ./pages.config.json --out ./dist --augment
         # The published history contains main-only descriptive measurements.
         # PR previews display that existing history without inventing a new
         # candidate observation or repeating a 9-14 minute browser benchmark.
