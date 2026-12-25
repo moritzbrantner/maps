@@ -34,8 +34,13 @@ jobs:
       rust_targets: wasm32-unknown-unknown
       bun_version: latest
       node_version: lts/*
-      cache_bun: true
+      # Off, as in ci.yml: restoring and saving the 1 GB cache took about 50 s, an install without
+      # it takes about 10 s, and each entry is a tenth of the repository's cache quota.
+      cache_bun: false
       bun_cache_dependency_path: bun.lock
+      # A publishing build takes 33 to 45 minutes (oracle report and benchmarks); the default
+      # limit of 45 stopped three of six deployments on 2026-12-24 and 25.
+      timeout_minutes: ${{ github.event_name == 'pull_request' && 45 || 75 }}
       use_environment_v1: false
       setup_command: |
         bun install --frozen-lockfile
@@ -154,6 +159,7 @@ jobs:
     with:
       node_version: lts/*
       bun_version: latest
+      cache_bun: false
       install_command: bun install --frozen-lockfile
       prebuilt_artifact_run_id: ${{ needs.build-example.outputs.producer_run_id }}
       prebuilt_artifact_receipt_name: ${{ needs.build-example.outputs.receipt_artifact_name }}
