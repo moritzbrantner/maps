@@ -44,6 +44,12 @@ The CI caller preserves the repository's validation commands and required
   names. One cannot cancel another or overwrite its evidence. A failed group
   does not prevent the other from running, and the matrix result remains
   required by `merge-ready`.
+- A push to `main` runs nothing again when a pull request already validated the
+  same tree. `scripts/validated-pull-request.sh` finds the merged pull request
+  and accepts it only if its head contained the previous `main`, its tree is the
+  pushed tree and its `merge-ready` was green; the ruleset requires up-to-date
+  branches, so that is every ordinary merge. Otherwise, and when GitHub's API
+  does not answer, the push is validated in full.
 - New commits cancel superseded runs of the same PR. Main/manual runs are not
   cancelled by this policy. No unrelated PR's run is cancelled.
 
