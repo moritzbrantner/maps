@@ -27,20 +27,17 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: read
-      checks: read
       contents: read
-      pull-requests: read
     outputs:
-      run-id: ${{ steps.validated.outputs.run-id }}
+      run-id: ${{ steps.passed.outputs.run_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - id: validated
+      - id: passed
         name: Find the pull request run that validated this tree
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          run_id=$(bash scripts/validated-pull-request.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA") || run_id=
-          echo "run-id=$run_id" | tee -a "$GITHUB_OUTPUT"
+        uses: moritzbrantner/reusable-workflows/.github/actions/passed-before@45dfeecd083bc2f0dd16e341a9492e1603b8fbf2 # main
+        with:
+          mode: find
+          workflow: .github/workflows/ci.yml
 
   build-example:
     name: Build or reuse Maps Pages artifact

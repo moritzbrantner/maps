@@ -46,8 +46,14 @@ test("PR previews preserve CI oracle authority and do not rerun publication meas
 
 test("a deployment reuses the oracle report of the run CI's skip on main trusts", () => {
   const ci = readFileSync(resolve(root, ".github/workflows/ci.yml"), "utf8");
-  const lookup = 'bash scripts/validated-pull-request.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA"';
-  assert.ok(workflow.includes(lookup) && ci.includes(lookup));
+  // CI records each validated tree; `find` takes the run from that record, on the same runner image.
+  const lookup = /passed-before@[0-9a-f]{40} # main\n\s+with:\n\s+mode: /.source;
+  assert.match(ci, new RegExp(`${lookup}tree\\n`));
+  assert.match(workflow, new RegExp(`${lookup}find\\n\\s+workflow: \\.github/workflows/ci\\.yml\\n`));
+  const image = (source: string, job: string) =>
+    source.split(`\n  ${job}:\n`)[1]?.match(/runs-on: (\S+)/)?.[1];
+  assert.ok(image(ci, "changes"));
+  assert.equal(image(workflow, "oracle-run"), image(ci, "changes"));
   // The names and the lifetime the Pages build and its docs rely on.
   assert.match(ci, /name: oracle-report-\$\{\{ matrix\.shard \}\}\n\s+path: oracle-report\n[^\n]+\n\s+retention-days: 7/);
   assert.match(workflow, /--pattern "oracle-report-\*"/);
