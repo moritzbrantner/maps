@@ -45,11 +45,13 @@ The CI caller preserves the repository's validation commands and required
   does not prevent the other from running, and the matrix result remains
   required by `merge-ready`.
 - A push to `main` runs nothing again when a pull request already validated the
-  same tree. `scripts/validated-pull-request.sh` finds the merged pull request
-  and accepts it only if its head contained the previous `main`, its tree is the
-  pushed tree and its `merge-ready` was green; the ruleset requires up-to-date
-  branches, so that is every ordinary merge. Otherwise, and when GitHub's API
-  does not answer, the push is validated in full.
+  same tree. `passed-before` from `reusable-workflows` does this: `merge-ready`
+  stores a marker for the tree once every required job of the pull request
+  succeeded, and the push looks for it and checks that this run ended green. A
+  branch behind `main` tests another tree and stores none; the ruleset requires
+  up-to-date branches, so every ordinary merge has one. Without a marker (they
+  are kept for 7 days), on a re-run, and when GitHub's API does not answer, the
+  push is validated in full.
 - A Pages deployment uses the same lookup and publishes that run's oracle report
   (`oracle/publish-ci-report.ts` joins the two shards) instead of rendering it
   again, which took about 20 of its 33 to 45 minutes. The page names the run and

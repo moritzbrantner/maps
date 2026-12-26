@@ -22,12 +22,12 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       actions: read
-      checks: read
       contents: read
-      pull-requests: read
     outputs:
-      # The pull request run that already validated this tree (push only), else empty.
-      validated-run: ${{ steps.validated.outputs.run-id }}
+      # "true" when a pull request run already validated this tree (push only).
+      hit: ${{ steps.passed.outputs.hit }}
+      key: ${{ steps.passed.outputs.key }}
+      run_url: ${{ steps.passed.outputs.run_url }}
       browser: ${{ steps.scope.outputs.browser }}
       security: ${{ steps.scope.outputs.security }}
       allow-skipped: ${{ steps.scope.outputs.allow-skipped }}
@@ -36,23 +36,17 @@ jobs:
         with:
           fetch-depth: 0
       # `main` only takes up-to-date branches, so a merge leaves the tree its pull request was
-      # green for. Any doubt or API error leaves the output empty, and everything runs.
-      - id: validated
-        name: Find the pull request run that validated this tree
-        if: ${{ github.event_name == 'push' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          run_id=$(bash scripts/validated-pull-request.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA") || run_id=
-          echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
-          if [ -n "$run_id" ]; then
-            echo "This tree was validated by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id; nothing is run again." | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
+      # green for. Any doubt or API error is no hit, and everything runs.
+      - id: passed
+        name: Look for the pull request run that validated this tree
+        uses: moritzbrantner/reusable-workflows/.github/actions/passed-before@45dfeecd083bc2f0dd16e341a9492e1603b8fbf2 # main
+        with:
+          mode: tree
       - id: scope
         name: Preserve conditional validation policy
         env:
           EVENT_NAME: ${{ github.event_name }}
-          VALIDATED_RUN: ${{ steps.validated.outputs.run-id }}
+          VALIDATED: ${{ steps.passed.outputs.hit }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         shell: python
@@ -81,10 +75,9 @@ jobs:
               security = event == "pull_request" and any(path in [
                   "package.json", "bun.lock", ".github/workflows/security.yml", ".github/workflows/ci.yml"
               ] for path in paths)
-          validated = bool(os.environ["VALIDATED_RUN"])
-          if validated:
+          if os.environ["VALIDATED"] == "true":
               browser = security = False
-          skipped = ["fast-validation", "rust-validation", "git-install-validation"] if validated else []
+          skipped = []
           if event != "workflow_dispatch":
               skipped.extend([
                   "wasm-package-validation", "package-validation",
@@ -101,7 +94,7 @@ jobs:
 
   fast-validation:
     needs: changes
-    if: ${{ needs.changes.outputs.validated-run == '' }}
+    if: ${{ needs.changes.outputs.hit != 'true' }}
     name: Fast Validation
     permissions:
       contents: read
@@ -119,7 +112,7 @@ jobs:
 
   rust-validation:
     needs: changes
-    if: ${{ needs.changes.outputs.validated-run == '' }}
+    if: ${{ needs.changes.outputs.hit != 'true' }}
     name: Rust Validation
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -155,7 +148,7 @@ jobs:
 
   git-install-validation:
     needs: changes
-    if: ${{ needs.changes.outputs.validated-run == '' }}
+    if: ${{ needs.changes.outputs.hit != 'true' }}
     name: Git Install Validation
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -648,8 +641,12 @@ jobs:
       - dependency-audit
     runs-on: ubuntu-26.04
     steps:
-      - uses: moritzbrantner/reusable-workflows/.github/actions/merge-ready@b0f25f241d76af2584dfc9e375084ff5c5cb97da
+      - uses: moritzbrantner/reusable-workflows/.github/actions/merge-ready@45dfeecd083bc2f0dd16e341a9492e1603b8fbf2 # main
         with:
           needs: ${{ toJSON(needs) }}
           required: '["changes", "fast-validation", "rust-validation", "git-install-validation", "build-package", "wasm-package-validation", "package-validation", "browser-smoke", "runtime-evidence", "browser-validation", "oracle", "tileset-qa", "dependency-audit"]'
           allow-skipped: ${{ needs.changes.outputs.allow-skipped || '[]' }}
+          passed-tree: changes
+          # What a push always starts. The browser jobs depend on the changed paths, on a push as on
+          # its pull request, and allow-skipped already requires them there.
+          passed-tree-required: '["fast-validation", "rust-validation", "git-install-validation"]'
