@@ -18,8 +18,35 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The pull request run whose oracle report a deployment publishes. Empty for a preview, and after
+  # any doubt or error; the build then renders the report itself.
+  oracle-run:
+    name: Find the oracle report
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+    outputs:
+      run-id: ${{ steps.validated.outputs.run-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: validated
+        name: Find the pull request run that validated this tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id=$(bash scripts/validated-pull-request.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA") || run_id=
+          echo "run-id=$run_id" | tee -a "$GITHUB_OUTPUT"
+
   build-example:
     name: Build or reuse Maps Pages artifact
+    needs: oracle-run
+    # Previews skip oracle-run, and a deployment does not depend on its success.
+    if: ${{ !cancelled() }}
     permissions:
       actions: read
       contents: read
@@ -38,7 +65,7 @@ jobs:
       # it takes about 10 s, and each entry is a tenth of the repository's cache quota.
       cache_bun: false
       bun_cache_dependency_path: bun.lock
-      # A publishing build takes 33 to 45 minutes (oracle report and benchmarks); the default
+      # A publishing build that renders the oracle report takes 33 to 45 minutes; the default
       # limit of 45 stopped three of six deployments on 2026-12-24 and 25.
       timeout_minutes: ${{ github.event_name == 'pull_request' && 45 || 75 }}
       use_environment_v1: false
@@ -73,10 +100,16 @@ jobs:
         VITE_MAPS_WASM_SHOWCASE=1 bunx --bun vite build --base "/${{ github.event.repository.name }}/"
         # Vite now builds /benchmarks/ as a distinct reference lab entrypoint.
         # Copying the first-party home page would erase the benchmark route.
-        # CI owns the required MapLibre oracle gate on PRs. Publish the report
-        # only with deployable builds, avoiding a duplicate 7-9 minute PR run.
+        # CI owns the required MapLibre oracle gate on PRs. A deployment publishes the report
+        # that the merged pull request's run made of the same tree, without frame times. If there
+        # is none (its run skipped the oracle, or the 7-day artifacts expired), it renders one.
         if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
-          if ! CI=1 ORACLE_PYTHON="$RUNNER_TEMP/flip/bin/python" bun run oracle -- --out dist/oracle; then
+          oracle_run="${{ needs.oracle-run.outputs.run-id }}"
+          if [ -n "$oracle_run" ] \
+            && GH_TOKEN="$GH_PACKAGES_TOKEN" gh run download "$oracle_run" --repo "$GITHUB_REPOSITORY" --pattern "oracle-report-*" --dir "$RUNNER_TEMP/oracle-reports" \
+            && node oracle/publish-ci-report.ts --reports "$RUNNER_TEMP/oracle-reports" --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$oracle_run" --commit "$GITHUB_SHA" --out dist/oracle; then
+            echo "Published the oracle report of run $oracle_run."
+          elif ! CI=1 ORACLE_PYTHON="$RUNNER_TEMP/flip/bin/python" bun run oracle -- --out dist/oracle; then
             echo "::warning::MapLibre oracle gate failed; publishing its report anyway."
           fi
         fi
@@ -146,6 +179,8 @@ jobs:
   verify-hosted-example:
     name: Verify hosted Maps Pages
     needs: build-example
+    # Without a condition, the oracle-run job that previews skip would skip this one too.
+    if: ${{ !cancelled() && needs.build-example.result == 'success' }}
     permissions:
       actions: read
       contents: read
@@ -178,7 +213,7 @@ jobs:
     needs:
       - build-example
       - verify-hosted-example
-    if: ${{ github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.build-example.result == 'success' && needs.verify-hosted-example.result == 'success' }}
     permissions:
       actions: read
       contents: read

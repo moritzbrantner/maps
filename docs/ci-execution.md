@@ -50,6 +50,14 @@ The CI caller preserves the repository's validation commands and required
   pushed tree and its `merge-ready` was green; the ruleset requires up-to-date
   branches, so that is every ordinary merge. Otherwise, and when GitHub's API
   does not answer, the push is validated in full.
+- A Pages deployment uses the same lookup and publishes that run's oracle report
+  (`oracle/publish-ci-report.ts` joins the two shards) instead of rendering it
+  again, which took about 20 of its 33 to 45 minutes. The page names the run and
+  says that it has no frame times: CI checks images and interaction only. The
+  report artifacts are kept for 7 days. A deployment after that, one whose pull
+  request did not run the oracle, or one that cannot fetch or join the reports
+  renders the report as before, with the software renderer's advisory frame
+  times.
 - New commits cancel superseded runs of the same PR. Main/manual runs are not
   cancelled by this policy. No unrelated PR's run is cancelled.
 

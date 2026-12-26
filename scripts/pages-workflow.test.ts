@@ -24,7 +24,10 @@ test("PR previews preserve CI oracle authority and do not rerun publication meas
   assert.ok(build);
 
   assert.match(setup, /if \[ "\$GITHUB_EVENT_NAME" != "pull_request" \]; then\n\s+python3 -m venv/);
-  assert.match(build, /if \[ "\$GITHUB_EVENT_NAME" != "pull_request" \]; then\n\s+if ! CI=1 ORACLE_PYTHON=/);
+  assert.match(
+    build,
+    /if \[ "\$GITHUB_EVENT_NAME" != "pull_request" \]; then\n\s+oracle_run=[^\n]+\n\s+if \[ -n "\$oracle_run" \][^;]+; then\n[^\n]+\n\s+elif ! CI=1 ORACLE_PYTHON=/,
+  );
   assert.match(build, /bun run oracle -- --out dist\/oracle/);
   assert.match(build, /if \[ "\$GITHUB_EVENT_NAME" != "pull_request" \] && CI=1 node scripts\/benchmark-interactions\.mjs/);
   assert.match(build, /node scripts\/build-benchmark-history\.mjs --run=/);
@@ -39,6 +42,19 @@ test("PR previews preserve CI oracle authority and do not rerun publication meas
   const ci = readFileSync(resolve(root, ".github/workflows/ci.yml"), "utf8");
   assert.match(ci, /name: MapLibre oracle/);
   assert.match(ci, /bun run oracle -- --no-timing --out oracle-report/);
+});
+
+test("a deployment reuses the oracle report of the run CI's skip on main trusts", () => {
+  const ci = readFileSync(resolve(root, ".github/workflows/ci.yml"), "utf8");
+  const lookup = 'bash scripts/validated-pull-request.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA"';
+  assert.ok(workflow.includes(lookup) && ci.includes(lookup));
+  // The names and the lifetime the Pages build and its docs rely on.
+  assert.match(ci, /name: oracle-report-\$\{\{ matrix\.shard \}\}\n\s+path: oracle-report\n[^\n]+\n\s+retention-days: 7/);
+  assert.match(workflow, /--pattern "oracle-report-\*"/);
+  // A preview skips the lookup; the jobs after it must still run, and only after a good build.
+  assert.match(workflow, /needs: oracle-run\n(?:\s+#[^\n]*\n)*\s+if: \$\{\{ !cancelled\(\) \}\}/);
+  assert.equal(workflow.match(/needs\.build-example\.result == 'success'/g)?.length, 2);
+  assert.match(workflow, /needs\.verify-hosted-example\.result == 'success'/);
 });
 
 test("the Chromium the setup installs is the one runtime-profiler journeys launch", () => {
