@@ -2,7 +2,7 @@
  * FLIP side by side, a swipe comparison, the scripted pick/bounds steps and frame times. */
 import type { TimingSummary } from "./timing-evidence.ts";
 
-type Report = {
+export type Report = {
   adapter: { renderer: string; software: boolean };
   boundsTolerancePx: number;
   commit: string | null;
@@ -15,6 +15,8 @@ type Report = {
   timingEnvironment: Record<string, unknown> | null;
   passed: boolean;
   scenarios: Array<Scenario>;
+  /** Set when Pages publishes what a pull request's CI run measured (publish-ci-report.ts). */
+  source?: { publishedCommit: string; runUrl: string };
   timing: {
     batchFrames: number;
     batches: number;
@@ -136,6 +138,36 @@ function unsupportedSection(s: Scenario) {
 </section>`;
 }
 
+/**
+ * One report from the reports of CI's shards, in the order of `names`. Throws unless the shards
+ * ran the same commit with the same settings, passed, and together hold every scenario once.
+ */
+export function mergeShardReports(shards: Report[], names: string[]): Report {
+  const [first] = shards;
+  if (!first) throw new Error("no shard reports");
+  const settings = (shard: Report) =>
+    JSON.stringify({ ...shard, generatedAt: null, scenarios: null });
+  if (shards.some((shard) => settings(shard) !== settings(first))) {
+    throw new Error("the shards differ in commit, settings or outcome");
+  }
+  if (!first.passed) throw new Error("the shards did not pass");
+  const results = shards.flatMap((shard) => shard.scenarios);
+  const scenarios = names.map((name) => {
+    const found = results.filter((result) => result.name === name);
+    if (found.length !== 1) throw new Error(`${name} is in the shards ${found.length} times, not once`);
+    return found[0]!;
+  });
+  if (results.length !== names.length) throw new Error("the shards hold an unknown scenario");
+  const generatedAt = shards.map((shard) => shard.generatedAt).sort().at(-1)!;
+  return { ...first, generatedAt, scenarios };
+}
+
+/** Which run a reused report comes from, and that it has no frame times. */
+function sourceNote({ commit, source, timingEnvironment }: Report) {
+  if (!source) return "";
+  return `<p class="gap">This report was made by <a href="${escape(source.runUrl)}">the pull request's CI run</a> of commit ${escape(commit ?? "unknown")} and published with commit ${escape(source.publishedCommit)}, which has the same files.${timingEnvironment ? "" : " It contains no frame times: that run checks images and interaction only."}</p>`;
+}
+
 export function renderReport(report: Report) {
   const gated = report.scenarios.filter((s) => !s.unsupported);
   const rows = report.scenarios
@@ -228,6 +260,7 @@ a { color: inherit; }
 <body>
 <main>
 <h1>Maps vs MapLibre oracle</h1>
+${sourceNote(report)}
 <p class="meta">Commit ${escape(report.commit ?? "unknown")} · MapLibre GL ${escape(report.maplibreVersion ?? "?")} · ${escape(report.generatedAt)}<br />
 Gates per scenario: FLIP mean ≤ ${report.flipMeanMax} and p99 ≤ ${report.flipP99Max} (or MapLibre's own noise floor, if higher); identical picked ids and bounds within ${report.boundsTolerancePx} px; frame-time target ≤ ${report.frameTimeMargin}× MapLibre (${report.frameTimeGate ? "reported, not blocking" : report.timingEnvironment ? "advisory" : "off"} on ${escape(report.adapter.renderer)}; each side's fastest of ${report.timing.rounds}+ interleaved rounds, a round being the median of ${report.timing.batches} batches of ${report.timing.batchFrames} back-to-back frames after a ${report.timing.warmupMs} ms warm-up; up to ${report.timing.retries} more round pairs before a ratio is reported over target).<br />
 Overall: <strong>${report.passed ? "gate passes" : "gate fails"}</strong>; ${gated.filter((s) => s.gates!.image && s.gates!.interaction && s.gates!.time).length} of ${gated.length} gated scenarios ${report.frameTimeGate ? "at full parity" : "meeting active correctness gates"}, ${report.scenarios.length - gated.length} unsupported. Amber cells are valid measured shortfalls (known gaps, or frame times over target), not parity passes; invalid hardware measurements fail independently. Grey cells are advisory or unsupported.</p>
