@@ -157,7 +157,7 @@
     "@moritzbrantner/ui": "github:moritzbrantner/ui#6b0d9688b6289134d80a71fc11efcf20e821da22",
     "@playwright/test": "1.66.1",
     "@tailwindcss/vite": "4.3.5",
-    "@tanstack/react-query": "5.108.9",
+    "@tanstack/react-query": "5.108.10",
     "@testing-library/react": "16.3.3",
     "@types/d3-delaunay": "6.0.4",
     "@types/geojson": "7946.0.16",
