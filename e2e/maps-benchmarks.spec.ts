@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+import { MAPLIBRE_LABEL } from "./helpers/maplibre-label";
+
 test("benchmark lab compares explicit renderers without turning local timing into evidence @smoke", async ({
   page,
 }) => {
@@ -17,9 +19,7 @@ test("benchmark lab compares explicit renderers without turning local timing int
     "Canvas2D reference",
   );
   await expect(page.getByTestId("benchmark-result-leaflet")).toContainText("Leaflet 1.9.4");
-  await expect(page.getByTestId("benchmark-result-maplibre")).toContainText(
-    "MapLibre GL 6.4.1",
-  );
+  await expect(page.getByTestId("benchmark-result-maplibre")).toContainText(MAPLIBRE_LABEL);
   await expect(
     page.getByText("These timings are local-session diagnostics only.", { exact: false }),
   ).toBeVisible();
@@ -30,8 +30,33 @@ test("benchmark lab compares explicit renderers without turning local timing int
   await expect(canvasResult).toContainText("ms");
   await expect(page.getByLabel("Canvas2D benchmark preview")).toBeVisible();
 
+  const maplibreResult = page.getByTestId("benchmark-result-maplibre");
+  await expect(maplibreResult).toContainText("Ready · " + MAPLIBRE_LABEL);
+  await page.getByRole("button", { name: "Run " + MAPLIBRE_LABEL }).click();
+  await expect(maplibreResult).toContainText("Complete · " + MAPLIBRE_LABEL);
+  await expect(maplibreResult).toContainText("ms");
+
   await expect(page.getByTestId("benchmark-result-leaflet")).toContainText("Unavailable", {
     timeout: 10_000,
   });
   expect(pageErrors).toEqual([]);
+});
+
+test("benchmark lab reports no MapLibre times when MapLibre cannot draw the points", async ({
+  page,
+}) => {
+  await page.route("https://unpkg.com/**", (route) => route.abort());
+  await page.route(/maplibre-gl-worker/, (route) => route.abort());
+
+  await page.goto("/benchmarks/?e2e=1");
+
+  const maplibreResult = page.getByTestId("benchmark-result-maplibre");
+  await expect(maplibreResult).toContainText("Unavailable · Worker failed to load");
+
+  await page.getByRole("button", { name: "Run " + MAPLIBRE_LABEL }).click();
+  await expect(maplibreResult).toContainText("Unavailable · Worker failed to load");
+  await expect(maplibreResult).not.toContainText("Complete");
+  // p50 stays empty: no times for a map without points.
+  await expect(maplibreResult.locator("td").nth(2)).toHaveText("—");
+  await expect(page.getByLabel("MapLibre benchmark preview")).toBeVisible();
 });

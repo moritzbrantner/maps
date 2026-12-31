@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+import { MAPLIBRE_LABEL } from "../e2e/helpers/maplibre-label";
+
 test("hosted Pages runs the first-party PMTiles engine without external tile requests", async ({
   page,
 }) => {
@@ -98,12 +100,21 @@ test("hosted Pages publishes the benchmark lab as a direct route", async ({ page
 
   await expect(page.getByRole("heading", { name: "Renderer benchmark lab" })).toBeVisible();
   await expect(page.getByLabel("Benchmark point count")).toHaveValue("400");
-  await expect(page.getByTestId("benchmark-result-maplibre")).toContainText("MapLibre GL 6.4.1");
+  const maplibreResult = page.getByTestId("benchmark-result-maplibre");
+  await expect(maplibreResult).toContainText(MAPLIBRE_LABEL);
 
   await page.getByRole("button", { name: "Run Canvas2D reference" }).click();
   await expect(page.getByTestId("benchmark-result-canvas2d")).toContainText(
     "Complete · pixel-only Canvas2D",
   );
+
+  // The Pages build must ship MapLibre's worker: without it the lane has no points to time
+  // (#557).
+  await expect(maplibreResult).toContainText("Ready · " + MAPLIBRE_LABEL);
+  await page.getByRole("button", { name: "Run " + MAPLIBRE_LABEL }).click();
+  await expect(maplibreResult).toContainText("Complete · " + MAPLIBRE_LABEL);
+  await expect(maplibreResult).toContainText("ms");
+
   await expect(page.getByTestId("benchmark-result-leaflet")).toContainText("Unavailable", {
     timeout: 10_000,
   });
