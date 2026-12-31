@@ -46,7 +46,11 @@ test("benchmark lab reports no MapLibre times when MapLibre cannot draw the poin
   page,
 }) => {
   await page.route("https://unpkg.com/**", (route) => route.abort());
-  await page.route(/maplibre-gl-worker/, (route) => route.abort());
+  // Vite serves two things under this name: the module that exports the worker's URL (`&url`),
+  // which the page needs, and the worker script itself, which MapLibre must not get here.
+  await page.route(/maplibre-gl-worker/, (route) =>
+    new URL(route.request().url()).searchParams.has("url") ? route.continue() : route.abort(),
+  );
 
   await page.goto("/benchmarks/?e2e=1");
 
