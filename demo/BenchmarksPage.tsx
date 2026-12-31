@@ -9,7 +9,8 @@ import {
 } from "react";
 import { BenchmarkDashboard } from "./benchmarks/BenchmarkDashboard";
 import "./benchmarks/benchmarks.css";
-import { Map as MapLibreMap } from "maplibre-gl";
+import { getVersion, Map as MapLibreMap, setWorkerUrl } from "maplibre-gl";
+import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 
 import {
   GeoJsonLayer,
@@ -51,6 +52,10 @@ type BenchmarkResultState = {
   summary?: BenchmarkSummary;
 };
 
+const MAPLIBRE_LABEL = "MapLibre GL " + getVersion();
+const MAPLIBRE_POINT_LAYER = "benchmark-points";
+const MAPLIBRE_NO_POINTS = "MapLibre drew no benchmark points.";
+
 const BENCHMARK_ROWS: ReadonlyArray<{
   id: BenchmarkId;
   label: string;
@@ -73,7 +78,7 @@ const BENCHMARK_ROWS: ReadonlyArray<{
   },
   {
     id: "maplibre",
-    label: "MapLibre GL 6.4.1",
+    label: MAPLIBRE_LABEL,
     scope: "Reference map engine using an in-memory GeoJSON source and circle layer",
   },
 ];
@@ -471,10 +476,23 @@ function MapLibreBenchmarkPreview({
     const host = hostRef.current;
     if (!host) return;
     let disposed = false;
+    let failure: string | null = null;
     let map: MapLibreMap | null = null;
     registerRunner("maplibre", null, "Initializing");
 
+    // MapLibre keeps painting its background when it cannot draw the points, so the lane must
+    // never report times for a map without them.
+    const fail = (detail: string) => {
+      if (disposed || failure) return;
+      failure = detail;
+      setStatus("Unavailable");
+      registerRunner("maplibre", null, "Unavailable · " + detail);
+    };
+
     try {
+      // The Vite build puts MapLibre into a hashed chunk, and MapLibre's default worker URL
+      // (next to that chunk) does not exist there.
+      setWorkerUrl(maplibreWorkerUrl);
       map = new MapLibreMap({
         attributionControl: false,
         center: BENCHMARK_INITIAL_VIEW.center,
@@ -494,44 +512,57 @@ function MapLibreBenchmarkPreview({
         zoom: BENCHMARK_INITIAL_VIEW.zoom,
       });
 
-      map.once("load", () => {
-        if (disposed || !map) return;
+      const activeMap = map;
 
-        map.addSource("benchmark-points", {
+      // A worker that fails to load and a source that fails to parse both arrive here.
+      activeMap.on("error", (event) => fail(event.error.message));
+
+      activeMap.once("load", () => {
+        if (disposed) return;
+
+        activeMap.addSource(MAPLIBRE_POINT_LAYER, {
           type: "geojson",
           data: featureCollection as never,
         });
-        map.addLayer({
-          id: "benchmark-points",
+        activeMap.addLayer({
+          id: MAPLIBRE_POINT_LAYER,
           type: "circle",
-          source: "benchmark-points",
+          source: MAPLIBRE_POINT_LAYER,
           paint: {
             "circle-color": "#2563eb",
             "circle-radius": 2.5,
           },
         });
-        map.resize();
-        setStatus("Ready");
+        activeMap.resize();
 
-        registerRunner(
-          "maplibre",
-          async (journey) => {
-            if (!map) throw new Error("MapLibre reference is unavailable.");
-            const summary = await measureJourney(journey, (viewState) => {
-              map!.jumpTo({
-                center: viewState.center,
-                zoom: viewState.zoom,
+        // `idle` fires after the frame in which every requested tile of the source is drawn.
+        activeMap.once("idle", () => {
+          if (disposed || failure) return;
+          if (!drawsMapLibrePoints(activeMap)) {
+            fail(MAPLIBRE_NO_POINTS);
+            return;
+          }
+          setStatus("Ready");
+
+          registerRunner(
+            "maplibre",
+            async (journey) => {
+              const summary = await measureJourney(journey, (viewState) => {
+                activeMap.jumpTo({
+                  center: viewState.center,
+                  zoom: viewState.zoom,
+                });
               });
-            });
-            return { detail: "Complete · MapLibre GL 6.4.1", summary };
-          },
-          "Ready · MapLibre GL 6.4.1",
-        );
+              if (failure) throw new Error(failure);
+              if (!drawsMapLibrePoints(activeMap)) throw new Error(MAPLIBRE_NO_POINTS);
+              return { detail: "Complete · " + MAPLIBRE_LABEL, summary };
+            },
+            "Ready · " + MAPLIBRE_LABEL,
+          );
+        });
       });
     } catch (error) {
-      const detail = error instanceof Error ? error.message : "MapLibre initialization failed.";
-      setStatus("Unavailable");
-      registerRunner("maplibre", null, "Unavailable · " + detail);
+      fail(error instanceof Error ? error.message : "MapLibre initialization failed.");
     }
 
     return () => {
@@ -544,7 +575,7 @@ function MapLibreBenchmarkPreview({
   return (
     <BenchmarkPreviewCard
       description="Pinned MapLibre dependency with an in-memory GeoJSON source and no tile network."
-      label="MapLibre GL 6.4.1"
+      label={MAPLIBRE_LABEL}
       status={status}
     >
       <div
@@ -695,6 +726,10 @@ async function measureJourney(
   }
 
   return summarizeBenchmarkSamples(samples);
+}
+
+function drawsMapLibrePoints(map: MapLibreMap) {
+  return map.queryRenderedFeatures({ layers: [MAPLIBRE_POINT_LAYER] }).length > 0;
 }
 
 function waitForPresentation() {
