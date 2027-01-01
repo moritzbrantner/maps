@@ -39,7 +39,7 @@ jobs:
       # green for. Any doubt or API error is no hit, and everything runs.
       - id: passed
         name: Look for the pull request run that validated this tree
-        uses: moritzbrantner/reusable-workflows/.github/actions/passed-before@45dfeecd083bc2f0dd16e341a9492e1603b8fbf2 # main
+        uses: moritzbrantner/reusable-workflows/.github/actions/passed-before@2e5f88197cc3066427e75994677a8fc0074f9c55 # main
         with:
           mode: tree
       - id: scope
@@ -641,7 +641,7 @@ jobs:
       - dependency-audit
     runs-on: ubuntu-26.04
     steps:
-      - uses: moritzbrantner/reusable-workflows/.github/actions/merge-ready@45dfeecd083bc2f0dd16e341a9492e1603b8fbf2 # main
+      - uses: moritzbrantner/reusable-workflows/.github/actions/merge-ready@2e5f88197cc3066427e75994677a8fc0074f9c55 # main
         with:
           needs: ${{ toJSON(needs) }}
           required: '["changes", "fast-validation", "rust-validation", "git-install-validation", "build-package", "wasm-package-validation", "package-validation", "browser-smoke", "runtime-evidence", "browser-validation", "oracle", "tileset-qa", "dependency-audit"]'
